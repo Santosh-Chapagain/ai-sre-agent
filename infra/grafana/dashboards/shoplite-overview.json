@@ -7,6 +7,23 @@
   "version": 1,
   "refresh": "10s",
   "time": { "from": "now-30m", "to": "now" },
+  "annotations": {
+    "list": [
+      {
+        "name": "Deployments",
+        "enable": true,
+        "iconColor": "#8AB8FF",
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "cicd" },
+        "target": {
+          "refId": "Deploys",
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT started_at AS time, upper(kind) || ' ' || service || ': ' || coalesce(description, '') || ' [' || status || ', by ' || deployed_by || ']' AS text, service || ',' || kind AS tags FROM deployments WHERE kind <> 'baseline' AND status <> 'in_progress' AND $__timeFilter(started_at) ORDER BY started_at"
+        }
+      }
+    ]
+  },
   "panels": [
     {
       "id": 1,

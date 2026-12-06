@@ -26,6 +26,7 @@ Details: [docs/architecture.md](docs/architecture.md) · Decisions: [docs/adr/](
 | Path | What it is |
 |---|---|
 | `target-app/` | **ShopLite** — demo e-commerce microservices (gateway, orders, payments, inventory) + load generator. This is the system that breaks. |
+| `ops/` | Company-side tooling: **deployctl** (deploy simulator: versions, config changes, rollback, history) and, next, the chaos CLI |
 | `infra/` | Configs for Postgres, Prometheus, Alertmanager, Loki, Alloy, Grafana |
 | `docker-compose.yml` | Runs the whole stack locally |
 | `docs/` | Architecture, ADRs, daily build journal |
@@ -48,6 +49,20 @@ docker compose ps
 | http://localhost:9093 | Alertmanager |
 
 Stop: `docker compose down` · Wipe data too: `docker compose down -v`
+
+### Deploying (simulated CI/CD)
+
+```bash
+cd ops
+uv run deployctl status                           # what runs now
+uv run deployctl releases orders                  # deployable versions + release notes
+uv run deployctl deploy orders 1.0.1              # ship a version
+uv run deployctl config payments --set DB_POOL_SIZE=5   # config-only change
+uv run deployctl rollback payments                # undo the last change
+uv run deployctl history                          # who changed what, when
+```
+
+Every change is stored in the `cicd` database and drawn as a marker on the Grafana dashboard.
 
 ## Roadmap
 

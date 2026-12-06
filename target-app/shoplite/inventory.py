@@ -16,7 +16,7 @@ from redis.exceptions import RedisError
 from shoplite.common.app import create_app
 from shoplite.common.config import settings
 from shoplite.common.db import Database
-from shoplite.common.log import get_logger
+from shoplite.common.log import get_logger, request_id_var
 from shoplite.common.metrics import CACHE_REQUESTS
 from shoplite.common.models import StockRequest
 
@@ -75,10 +75,27 @@ async def cache_delete(key: str) -> None:
         _cache_failed("delete", exc)
 
 
+# --- v1.1.0 "Add in-process cache for hot products" -------------------------------------
+# BUG (on purpose, scenario 'memory-leak'): the key includes the request id, so every
+# request adds a NEW entry and no entry is ever read back or removed. Memory only grows,
+# until Docker kills the container at its 256 MiB limit (OOM kill) and restarts it.
+# SIMULATION: each entry is padded to 192 KiB so the leak shows in minutes, not days.
+SIMULATED_ENTRY_BYTES = 192 * 1024
+_hot_products: dict[str, bytes] = {}
+
+
+def keep_hot_copy(key: str, body: str) -> None:
+    if settings.app_version != "1.1.0":
+        return
+    local_key = f"{key}:{request_id_var.get()}"  # meant to be just `key`
+    _hot_products[local_key] = body.encode().ljust(SIMULATED_ENTRY_BYTES)
+
+
 @app.get("/products")
 async def list_products() -> Response:
     cached = await cache_get("products:all")
     if cached is not None:
+        keep_hot_copy("products:all", cached)
         return Response(cached, media_type="application/json")
     rows = await db.fetch(
         "list_products", "SELECT id, name, price_cents, stock FROM products ORDER BY id LIMIT 100"
@@ -93,6 +110,7 @@ async def get_product(product_id: int) -> Response:
     key = f"product:{product_id}"
     cached = await cache_get(key)
     if cached is not None:
+        keep_hot_copy(key, cached)
         return Response(cached, media_type="application/json")
     row = await db.fetchrow(
         "get_product", "SELECT id, name, price_cents, stock FROM products WHERE id = $1", product_id

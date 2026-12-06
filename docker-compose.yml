@@ -7,20 +7,21 @@
 name: ai-sre
 
 # ---- Shared settings for the 4 ShopLite services (YAML anchors avoid copy-paste) ----
+# Fixed wiring only. Deployable settings (APP_VERSION, DB_POOL_SIZE, HTTP_TIMEOUT_S) are NOT here:
+# they come from env_file (ops/deploy-defaults.env + runtime/<service>.env written by deployctl).
+# Compose gives `environment` priority over `env_file`, so a value set here would hide every deploy.
 x-shoplite-env: &shoplite-env
-  APP_VERSION: "1.0.0"
   DATABASE_URL: postgresql://${POSTGRES_USER:-shoplite}:${POSTGRES_PASSWORD:-shoplite}@postgres:5432/shoplite
   REDIS_URL: redis://redis:6379/0
   ORDERS_URL: http://orders:8000
   PAYMENTS_URL: http://payments:8000
   INVENTORY_URL: http://inventory:8000
-  DB_POOL_SIZE: "10"
-  HTTP_TIMEOUT_S: "3"
 
 x-shoplite-service: &shoplite-service
   # The image is BUILT once (by the gateway service below) and reused by the others.
   # Building the same tag from 5 services in parallel makes the builds race each other.
-  image: shoplite:1.0.0
+  # One image holds the code of every release; APP_VERSION selects the release behaviour.
+  image: shoplite:local
   pull_policy: never         # never look for "shoplite" on Docker Hub; it only exists locally
   restart: unless-stopped
   labels:
@@ -43,6 +44,10 @@ services:
     build: ./target-app
     pull_policy: build
     command: [uvicorn, "shoplite.gateway:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    env_file:
+      - path: ./ops/deploy-defaults.env
+      - path: ./runtime/gateway.env      # written by deployctl; later file wins
+        required: false
     environment:
       <<: *shoplite-env
       SERVICE_NAME: gateway
@@ -51,6 +56,10 @@ services:
   orders:
     <<: *shoplite-service
     command: [uvicorn, "shoplite.orders:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    env_file:
+      - path: ./ops/deploy-defaults.env
+      - path: ./runtime/orders.env
+        required: false
     environment:
       <<: *shoplite-env
       SERVICE_NAME: orders
@@ -59,6 +68,10 @@ services:
   payments:
     <<: *shoplite-service
     command: [uvicorn, "shoplite.payments:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    env_file:
+      - path: ./ops/deploy-defaults.env
+      - path: ./runtime/payments.env
+        required: false
     environment:
       <<: *shoplite-env
       SERVICE_NAME: payments
@@ -67,13 +80,17 @@ services:
   inventory:
     <<: *shoplite-service
     command: [uvicorn, "shoplite.inventory:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    env_file:
+      - path: ./ops/deploy-defaults.env
+      - path: ./runtime/inventory.env
+        required: false
     environment:
       <<: *shoplite-env
       SERVICE_NAME: inventory
     ports: ["8003:8000"]
 
   loadgen:
-    image: shoplite:1.0.0
+    image: shoplite:local
     pull_policy: never
     command: [python, -m, shoplite.loadgen]
     restart: unless-stopped
@@ -178,6 +195,9 @@ services:
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/shoplite-overview.json
       GF_ANALYTICS_REPORTING_ENABLED: "false"
+      # Used by the "CI/CD" datasource (deploy markers on dashboards), see datasources.yml
+      CICD_DB_USER: ${POSTGRES_USER:-shoplite}
+      CICD_DB_PASSWORD: ${POSTGRES_PASSWORD:-shoplite}
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
