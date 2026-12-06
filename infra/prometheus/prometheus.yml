@@ -1,0 +1,30 @@
+# Prometheus PULLS metrics: every scrape_interval it calls GET /metrics on each target.
+global:
+  scrape_interval: 5s       # production is often 15-30s; 5s makes demo incidents show up fast
+  evaluation_interval: 5s   # how often alert rules are checked
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: shoplite
+    # The apps already put a "service" label on their own metrics; honor_labels keeps theirs.
+    honor_labels: true
+    static_configs:
+      - targets: ["gateway:8000"]
+        labels: { service: gateway }
+      - targets: ["orders:8000"]
+        labels: { service: orders }
+      - targets: ["payments:8000"]
+        labels: { service: payments }
+      - targets: ["inventory:8000"]
+        labels: { service: inventory }
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

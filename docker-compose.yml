@@ -1,0 +1,193 @@
+# Whole local stack: ShopLite (target) + data stores + observability.
+# Start: docker compose up -d --build     Stop: docker compose down     Reset data: down -v
+#
+# Containers on the same compose network reach each other by SERVICE NAME as hostname
+# (e.g. http://orders:8000). "ports" only matter for access from your Windows host.
+
+name: ai-sre
+
+# ---- Shared settings for the 4 ShopLite services (YAML anchors avoid copy-paste) ----
+x-shoplite-env: &shoplite-env
+  APP_VERSION: "1.0.0"
+  DATABASE_URL: postgresql://${POSTGRES_USER:-shoplite}:${POSTGRES_PASSWORD:-shoplite}@postgres:5432/shoplite
+  REDIS_URL: redis://redis:6379/0
+  ORDERS_URL: http://orders:8000
+  PAYMENTS_URL: http://payments:8000
+  INVENTORY_URL: http://inventory:8000
+  DB_POOL_SIZE: "10"
+  HTTP_TIMEOUT_S: "3"
+
+x-shoplite-service: &shoplite-service
+  # The image is BUILT once (by the gateway service below) and reused by the others.
+  # Building the same tag from 5 services in parallel makes the builds race each other.
+  image: shoplite:1.0.0
+  pull_policy: never         # never look for "shoplite" on Docker Hub; it only exists locally
+  restart: unless-stopped
+  labels:
+    logging: loki            # Alloy only collects logs from containers with this label
+  mem_limit: 256m            # hitting this limit = OOM kill, a realistic failure mode
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+    interval: 10s
+    timeout: 3s
+    retries: 3
+    start_period: 10s
+
+services:
+  # ================= TARGET SYSTEM: ShopLite =================
+  gateway:
+    <<: *shoplite-service
+    build: ./target-app
+    pull_policy: build
+    command: [uvicorn, "shoplite.gateway:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    environment:
+      <<: *shoplite-env
+      SERVICE_NAME: gateway
+    ports: ["8000:8000"]
+
+  orders:
+    <<: *shoplite-service
+    command: [uvicorn, "shoplite.orders:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    environment:
+      <<: *shoplite-env
+      SERVICE_NAME: orders
+    ports: ["8001:8000"]
+
+  payments:
+    <<: *shoplite-service
+    command: [uvicorn, "shoplite.payments:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    environment:
+      <<: *shoplite-env
+      SERVICE_NAME: payments
+    ports: ["8002:8000"]
+
+  inventory:
+    <<: *shoplite-service
+    command: [uvicorn, "shoplite.inventory:app", --host, 0.0.0.0, --port, "8000", --no-access-log]
+    environment:
+      <<: *shoplite-env
+      SERVICE_NAME: inventory
+    ports: ["8003:8000"]
+
+  loadgen:
+    image: shoplite:1.0.0
+    pull_policy: never
+    command: [python, -m, shoplite.loadgen]
+    restart: unless-stopped
+    environment:
+      SERVICE_NAME: loadgen
+      TARGET_URL: http://gateway:8000
+      RPS: ${LOADGEN_RPS:-5}
+    mem_limit: 128m
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  # ================= DATA STORES =================
+  postgres:
+    image: pgvector/pgvector:pg17       # official Postgres 17 + pgvector extension (used for RAG later)
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-shoplite}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shoplite}
+      POSTGRES_DB: shoplite
+    command: >
+      postgres
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c max_connections=100
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports: ["5433:5432"]               # 5433 on the host, in case a local Postgres uses 5432
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d shoplite"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: [redis-server, --maxmemory, 48mb, --maxmemory-policy, allkeys-lru, --save, ""]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ================= OBSERVABILITY =================
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=3d
+      - --web.enable-lifecycle          # allows POST /-/reload after config edits
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - promdata:/prometheus
+    ports: ["9090:9090"]
+    mem_limit: 512m
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    command: [--config.file=/etc/alertmanager/alertmanager.yml]
+    volumes:
+      - ./infra/alertmanager:/etc/alertmanager:ro
+    ports: ["9093:9093"]
+    mem_limit: 64m
+
+  loki:
+    image: grafana/loki:3.5.0
+    restart: unless-stopped
+    command: [-config.file=/etc/loki/local-config.yaml]   # image's built-in single-node config
+    volumes:
+      - lokidata:/loki
+    ports: ["3100:3100"]
+    mem_limit: 512m
+
+  alloy:
+    image: grafana/alloy:v1.10.0
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Docker socket = read container list + logs. NOTE: socket access is root-equivalent
+      # on the host; acceptable for local dev, restricted with a socket proxy in production.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports: ["12345:12345"]             # Alloy's own UI: shows the pipeline graph
+    mem_limit: 256m
+    depends_on: [loki]
+
+  grafana:
+    image: grafana/grafana:12.0.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"         # local demo: view dashboards without login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/shoplite-overview.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports: ["${GRAFANA_PORT:-3001}:3000"]   # host 3001: port 3000 is commonly taken by other dev tools
+    mem_limit: 256m
+    depends_on: [prometheus, loki]
+
+volumes:
+  pgdata:
+  promdata:
+  lokidata:
+  grafanadata:

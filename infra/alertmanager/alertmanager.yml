@@ -1,0 +1,16 @@
+# Alertmanager receives FIRING alerts from Prometheus and decides who gets notified.
+# It groups related alerts (same alertname + service) into one notification, waits a bit
+# so a burst becomes one message, and re-sends only every repeat_interval.
+route:
+  receiver: sre-agent
+  group_by: [alertname, service]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  - name: sre-agent
+    webhook_configs:
+      # The AI SRE platform (built Day 3). Until then Alertmanager logs delivery failures; expected.
+      - url: http://sre-agent:8080/webhooks/alertmanager
+        send_resolved: true

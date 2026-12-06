@@ -1,0 +1,6 @@
+# Linux containers need LF line endings; Windows git would otherwise convert to CRLF
+# and break shell scripts and some config parsers inside Docker.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary

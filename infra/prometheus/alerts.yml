@@ -1,0 +1,73 @@
+# Alert rules: a PromQL expression + "for" duration.
+# "for: 1m" means the condition must stay true for 1 minute before the alert FIRES.
+# That avoids waking someone (or our agent) for a 5-second blip.
+#
+# Alerts are symptom-based (what users feel: errors, latency, downtime) plus a few
+# saturation signals that warn before users feel anything (pool, memory, cache).
+groups:
+  - name: shoplite-slo
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum by (service) (rate(http_requests_total{job="shoplite", status=~"5.."}[1m]))
+            /
+            sum by (service) (rate(http_requests_total{job="shoplite"}[1m]))
+          ) > 0.05
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of requests are failing"
+          description: "More than 5% of HTTP requests to {{ $labels.service }} returned 5xx for over 1 minute."
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (service, le) (rate(http_request_duration_seconds_bucket{job="shoplite"}[2m]))
+          ) > 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }}: p95 latency is {{ $value | humanizeDuration }}"
+          description: "95th percentile latency of {{ $labels.service }} has been above 1s for 2 minutes."
+
+      - alert: ServiceDown
+        expr: up{job="shoplite"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} is not responding to metric scrapes"
+          description: "Prometheus could not scrape {{ $labels.instance }} for 30 seconds (crashed, restarting or hung)."
+
+      - alert: DBPoolSaturated
+        expr: |
+          max by (service) (db_pool_connections_in_use / db_pool_connections_max) > 0.9
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }}: DB connection pool {{ $value | humanizePercentage }} used"
+          description: "Almost no free database connections in {{ $labels.service }}; requests will start timing out."
+
+      - alert: HighMemoryUsage
+        expr: |
+          max by (service) (process_resident_memory_bytes{job="shoplite"}) > 200 * 1024 * 1024
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }}: memory at {{ $value | humanize1024 }}B (limit 256MiB)"
+          description: "{{ $labels.service }} is close to its container memory limit and may be OOM-killed."
+
+      - alert: CacheErrors
+        expr: |
+          sum by (service) (rate(cache_requests_total{result="error"}[1m])) > 0.5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }}: cache errors at {{ $value | humanize }}/s"
+          description: "Redis lookups are failing; requests fall back to the database."

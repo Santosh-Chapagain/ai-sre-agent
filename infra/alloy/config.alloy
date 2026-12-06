@@ -1,0 +1,58 @@
+// Grafana Alloy: collects container logs and ships them to Loki.
+// Pipeline: find containers -> read their stdout -> parse JSON -> push to Loki.
+
+// 1. Find running containers labelled logging=loki (only the ShopLite services).
+discovery.docker "shoplite" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["logging=loki"]
+  }
+}
+
+// 2. Turn Docker metadata into Loki labels: container name + compose service name.
+discovery.relabel "shoplite" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+// 3. Tail the logs of those containers.
+loki.source.docker "shoplite" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.shoplite.targets
+  relabel_rules = discovery.relabel.shoplite.rules
+  labels        = { job = "shoplite" }
+  forward_to    = [loki.process.json.receiver]
+}
+
+// 4. Lift "level" out of the JSON body into a label, so queries like
+//    {service="orders", level="error"} are fast. Keep labels few: each unique
+//    combination is a separate stream in Loki.
+loki.process "json" {
+  stage.json {
+    expressions = { level = "level" }
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+// 5. Send to Loki.
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

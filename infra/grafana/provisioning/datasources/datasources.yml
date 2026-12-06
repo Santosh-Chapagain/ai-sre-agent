@@ -1,0 +1,17 @@
+# "Provisioning" = configuring Grafana from files instead of clicking in the UI.
+# Fresh container -> same datasources and dashboards every time (infrastructure as code).
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
