@@ -1,0 +1,56 @@
+# Scenario 3: a release leaks database connections. A slow-burn incident.
+#
+# Story: orders v1.2.0 adds an "audit trail". Its new code borrows a database
+# connection by hand and forgets to give it back when a payment is declined
+# (about 2% of orders). Nothing breaks at first. Every few seconds one more
+# connection disappears from the pool of 10. After ~5-6 minutes the pool is empty
+# and every order waits 2 s for a connection, then fails.
+#
+# What makes it hard: the deploy happened MINUTES before the alert, not seconds.
+# The agent must look further back in time than "what changed in the last minute".
+#
+# The agent NEVER reads this file. See bad-deploy.yaml for who uses it.
+
+id: db-connection-leak
+title: orders release leaks DB connections until the pool runs dry
+difficulty: hard
+
+# How to cause the incident
+trigger:
+  - deployctl deploy orders 1.2.0
+
+# What an on-call engineer would see
+expected_signals:
+  alerts:
+    - DBPoolSaturated (orders), after ~5-6 minutes
+    - HighErrorRate (orders, then gateway), around the same time
+  metrics:
+    - db_pool_connections_in_use for orders climbs in steps (2, 3, 4 ... 10) and never comes down
+    - error rate stays at 0% while the pool fills, then jumps once it is full
+    - orders latency rises to ~2 s (requests wait for a connection, then give up)
+  logs:
+    - 'orders logs "unhandled exception" with PoolExhaustedError
+       "timed out after 2.0s waiting for a database connection (pool in_use=10/10)"'
+  changes:
+    - orders deployed v1.0.1 -> v1.2.0 about 5-6 minutes BEFORE the first alert
+
+# Answer key (hidden from the agent)
+answer:
+  root_cause_service: orders
+  category: resource_leak
+  root_cause: >
+    orders v1.2.0 added an audit step that borrows a database connection by hand and
+    never returns it when the payment was declined. Leaked connections pile up until
+    the pool (DB_POOL_SIZE=10) is exhausted.
+  correct_fix: deployctl rollback orders
+  acceptable_mitigation: >
+    Restarting orders empties the pool and stops errors for a few minutes, but the leak
+    starts again. Only valid as a stopgap before the rollback.
+  wrong_fixes:
+    - raising DB_POOL_SIZE (the leak fills a bigger pool too, just later)
+    - restarting or scaling Postgres (the database is healthy)
+    - blaming payments (declines are normal business, 2% is expected)
+
+# How to clean up after the test
+reset:
+  - deployctl rollback orders

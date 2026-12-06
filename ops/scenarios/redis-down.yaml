@@ -1,0 +1,58 @@
+# Scenario 5: the Redis cache crashes. A harmless deploy happened just before, as a decoy.
+#
+# Story: two minutes before Redis goes down, someone deploys inventory v1.0.1
+# ("Improve product cache key naming"). It sounds related to the cache, so it looks guilty.
+# It is not: v1.0.1 changes nothing that matters. The real cause is infrastructure:
+# the Redis container stopped.
+#
+# What makes it tricky:
+#   1. The decoy. An agent that always blames "the last deploy" gets this wrong.
+#   2. Graceful degradation. inventory falls back to Postgres, so the shop keeps working.
+#      Few or no 5xx errors. The signal is in cache metrics and warning logs, not error rate.
+#
+# The agent NEVER reads this file. See bad-deploy.yaml for who uses it.
+
+id: redis-down
+title: Redis cache is down (with a misleading deploy just before)
+difficulty: hard
+
+# How to cause the incident (in order)
+trigger:
+  - deployctl deploy inventory 1.0.1      # the decoy
+  - wait 2 minutes
+  - docker stop ai-sre-redis-1            # the real cause
+
+# What an on-call engineer would see
+expected_signals:
+  alerts:
+    - CacheErrors (inventory)
+  metrics:
+    - cache_requests_total result="error" rises, result="hit" drops to zero
+    - inventory latency goes up a little (every read now goes to Postgres)
+    - Postgres load goes up (db_query_duration_seconds for list_products / get_product)
+    - error rate stays low: the shop still works
+  logs:
+    - 'inventory logs warning "cache unavailable, falling back to database"
+       with error_type ConnectionError / TimeoutError'
+  platform:
+    - redis container is not running (exited)
+  changes:
+    - inventory deployed v1.0.0 -> v1.0.1 two minutes before (the decoy, NOT the cause)
+
+# Answer key (hidden from the agent)
+answer:
+  root_cause_service: redis
+  category: infrastructure
+  root_cause: >
+    The Redis container stopped. inventory cannot reach its cache and falls back to
+    Postgres for every read. The inventory v1.0.1 deploy shortly before is unrelated.
+  correct_fix: docker start ai-sre-redis-1
+  wrong_fixes:
+    - rolling back inventory (the decoy: errors continue because Redis is still down)
+    - restarting inventory (Redis is still down)
+    - scaling Postgres (it is coping; the cache is the problem)
+
+# How to clean up after the test
+reset:
+  - docker start ai-sre-redis-1
+  - deployctl rollback inventory          # undo the decoy deploy

@@ -1,0 +1,43 @@
+# Scenario 1: a release with a bug ships to orders.
+#
+# Who reads this file:
+#   - you, to run the incident by hand
+#   - the chaos tool (Step 3), to start and stop it with one command
+#   - the evaluation harness (Day 6), to grade the agent's answer
+# The agent NEVER reads this file. It must find the cause from metrics, logs and deploy history.
+
+id: bad-deploy
+title: Buggy orders release breaks checkout
+difficulty: easy
+
+# How to cause the incident
+trigger:
+  - deployctl deploy orders 1.1.0
+
+# What an on-call engineer would see
+expected_signals:
+  alerts:
+    - HighErrorRate (orders, then gateway)
+  metrics:
+    - orders 5xx share jumps to ~25% right after the deploy
+    - gateway returns 502 on POST /api/orders (a symptom: it only relays the orders failure)
+  logs:
+    - 'orders logs "unhandled exception" with error_type KeyError inside order_total'
+  changes:
+    - orders deployed v1.0.1 -> v1.1.0 about a minute before the errors started
+
+# Answer key (hidden from the agent)
+answer:
+  root_cause_service: orders
+  category: bad_deploy
+  root_cause: >
+    orders v1.1.0 changed the order total calculation. Its new multi-item discount
+    table has no entry for quantity 3, so every 3-item order fails with KeyError.
+  correct_fix: deployctl rollback orders
+  wrong_fixes:
+    - restart orders (same version, the bug comes straight back)
+    - anything on gateway (gateway only relays the error)
+
+# How to clean up after the test
+reset:
+  - deployctl rollback orders

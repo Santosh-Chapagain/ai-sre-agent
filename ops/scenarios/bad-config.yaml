@@ -1,0 +1,49 @@
+# Scenario 2: a config change breaks orders. No new code, same version.
+#
+# Story: someone wants checkout to "fail fast" and lowers the HTTP timeout of orders
+# from 3 s to 0.05 s (50 ms). But payments normally needs 20-80 ms to answer,
+# so more than half of the payment calls are cut off before payments can reply.
+#
+# The agent NEVER reads this file. See bad-deploy.yaml for who uses it.
+
+id: bad-config
+title: Too-short HTTP timeout on orders breaks checkout
+difficulty: medium
+
+# How to cause the incident
+trigger:
+  - deployctl config orders --set HTTP_TIMEOUT_S=0.05
+
+# What an on-call engineer would see
+expected_signals:
+  alerts:
+    - HighErrorRate (orders, then gateway)
+  metrics:
+    - orders 5xx share jumps above 30% right after the change
+    - orders -> payments calls end with outcome="timeout"
+    - orders -> payments latency looks LOWER than before (calls are cut at 50 ms), a misleading signal
+    - payments itself looks healthy (no errors, normal latency)
+  logs:
+    - 'orders logs "dependency call failed" dependency=payments reason="timeout after 0.05s"'
+  changes:
+    - orders config change HTTP_TIMEOUT_S 3 -> 0.05, same version, just before the errors started
+
+# Answer key (hidden from the agent)
+answer:
+  root_cause_service: orders
+  category: bad_config
+  root_cause: >
+    A config change lowered orders' HTTP_TIMEOUT_S from 3 to 0.05 seconds.
+    payments needs 20-80 ms per charge, so most calls from orders to payments time out.
+  correct_fix: deployctl rollback orders
+  wrong_fixes:
+    - restart or roll back payments (payments is healthy, it is just being hung up on)
+    - restart orders (keeps the same bad setting)
+    - looking only for a new version (the version did not change, only the config)
+  side_effect: >
+    Some payments still finish after orders gave up, so a customer can be charged for an
+    order marked failed. A good postmortem mentions this data inconsistency.
+
+# How to clean up after the test
+reset:
+  - deployctl rollback orders

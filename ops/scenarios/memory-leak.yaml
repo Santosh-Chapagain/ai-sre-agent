@@ -1,0 +1,56 @@
+# Scenario 4: a release leaks memory until the container is killed. A restart loop.
+#
+# Story: inventory v1.1.0 adds an "in-process cache for hot products" to save trips to Redis.
+# The cache key accidentally includes the request id, so every request stores a new entry
+# and nothing is ever removed. Memory climbs ~0.5 MiB per second. At the 256 MiB limit
+# Docker kills the container (OOM kill), restarts it, memory starts from zero... and climbs again.
+#
+# What makes it tricky: after each restart everything looks healthy for a few minutes.
+# The memory graph shows a sawtooth: up, drop, up, drop.
+#
+# The agent NEVER reads this file. See bad-deploy.yaml for who uses it.
+
+id: memory-leak
+title: inventory release leaks memory, container is OOM-killed again and again
+difficulty: medium
+
+# How to cause the incident
+trigger:
+  - deployctl deploy inventory 1.1.0
+
+# What an on-call engineer would see
+expected_signals:
+  alerts:
+    - HighMemoryUsage (inventory), ~4 minutes after the deploy
+    - ServiceDown (inventory) may flash during each restart
+  metrics:
+    - process_resident_memory_bytes for inventory climbs in a straight line, then drops (sawtooth)
+    - short error bursts on gateway and orders each time inventory restarts
+  logs:
+    - inventory logs "service started" again every ~5 minutes (each line is a restart)
+    - gateway and orders log "dependency call failed" dependency=inventory during restarts
+  platform:
+    - docker inspect shows inventory OOMKilled=true and a growing RestartCount
+  changes:
+    - inventory deployed v1.0.0 -> v1.1.0 shortly before memory started climbing
+
+# Answer key (hidden from the agent)
+answer:
+  root_cause_service: inventory
+  category: memory_leak
+  root_cause: >
+    inventory v1.1.0 added an in-process product cache whose key includes the request id,
+    so every request adds an entry that is never evicted. Memory grows until the 256 MiB
+    limit and the container is OOM-killed, in a loop.
+  correct_fix: deployctl rollback inventory
+  acceptable_mitigation: >
+    Restarting inventory frees memory for a few minutes. Docker already does this on each
+    OOM kill, which is why the problem keeps coming back.
+  wrong_fixes:
+    - raising the memory limit (the leak fills any limit, just later)
+    - blaming gateway or orders (their errors only happen while inventory restarts)
+    - blaming Redis (Redis is healthy)
+
+# How to clean up after the test
+reset:
+  - deployctl rollback inventory
