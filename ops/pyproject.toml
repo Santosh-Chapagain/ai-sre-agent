@@ -1,0 +1,21 @@
+[project]
+name = "ops"
+version = "0.1.0"
+description = "Company-side tooling for ShopLite: deploy simulator (deployctl) and incident simulator (chaos)"
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.12",
+    "rich>=13.7",
+    "psycopg[binary]>=3.2",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+deployctl = "cicd.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["cicd"]

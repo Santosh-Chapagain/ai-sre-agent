@@ -1,0 +1,23 @@
+# Release catalogue: the versions of each ShopLite service that can be deployed,
+# with their release notes, the way a CI/CD system lists build artifacts.
+#
+# deployctl refuses versions that are not listed here (you cannot deploy what was never built).
+# Day 2 Step 2 adds releases that contain bugs. Their notes stay realistic on purpose:
+# real release notes never say "this version is broken".
+
+services:
+  gateway:
+    "1.0.0": Initial release
+    "1.0.1": Tune upstream HTTP connection reuse
+
+  orders:
+    "1.0.0": Initial release
+    "1.0.1": Add order amount to creation log line
+
+  payments:
+    "1.0.0": Initial release
+    "1.0.1": Update card network client library
+
+  inventory:
+    "1.0.0": Initial release
+    "1.0.1": Improve product cache key naming
