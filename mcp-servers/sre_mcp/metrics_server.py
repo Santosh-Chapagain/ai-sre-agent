@@ -12,8 +12,8 @@ from typing import Literal
 
 from mcp.server import MCPServer
 
-from sre_mcp import prometheus
-from sre_mcp.config import APP_JOB, APP_MEMORY_LIMIT_BYTES, HOST, METRICS_PORT
+from sre_mcp import prometheus, serve
+from sre_mcp.config import APP_JOB, APP_MEMORY_LIMIT_BYTES, METRICS_PORT
 from sre_mcp.formatting import duration, latency, mebibytes, parse_time, per_second, percent, since
 
 # Time windows a tool may average over. A fixed list keeps queries small and cheap,
@@ -408,7 +408,7 @@ async def query_promql(query: str) -> str:
 
 
 def main() -> None:
-    mcp.run(transport="streamable-http", host=HOST, port=METRICS_PORT)
+    serve.run(mcp, METRICS_PORT)
 
 
 if __name__ == "__main__":

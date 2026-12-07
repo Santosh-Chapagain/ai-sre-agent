@@ -27,6 +27,8 @@ x-shoplite-service: &shoplite-service
   labels:
     logging: loki            # Alloy only collects logs from containers with this label
   mem_limit: 256m            # hitting this limit = OOM kill, a realistic failure mode
+  memswap_limit: 256m        # = mem_limit: no swap. Otherwise Docker adds 256m of swap and a leak
+                             # only makes the service slow for a long time instead of OOM-killing it
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -36,6 +38,28 @@ x-shoplite-service: &shoplite-service
     timeout: 3s
     retries: 3
     start_period: 10s
+
+# ---- Shared settings for the 3 MCP tool servers (mcp-servers/) ----
+x-mcp-env: &mcp-env
+  PROMETHEUS_URL: http://prometheus:9090
+  LOKI_URL: http://loki:3100
+  CICD_DSN: postgresql://${POSTGRES_USER:-shoplite}:${POSTGRES_PASSWORD:-shoplite}@postgres:5432/cicd
+  APP_MEMORY_LIMIT_MB: 256              # = mem_limit of the ShopLite services above
+  MCP_HOST: 0.0.0.0                     # listen on the container's network, not only inside it
+  MCP_ALLOWED_HOSTS: localhost,127.0.0.1,metrics-mcp,logs-mcp,platform-mcp
+
+x-mcp-service: &mcp-service
+  image: sre-mcp:local
+  pull_policy: never
+  restart: unless-stopped
+  environment: *mcp-env
+  mem_limit: 256m
+  # healthy = the server's port accepts connections (port given per service below)
+
+x-mcp-healthcheck: &mcp-healthcheck
+  interval: 10s
+  timeout: 3s
+  retries: 3
 
 services:
   # ================= TARGET SYSTEM: ShopLite =================
@@ -205,6 +229,53 @@ services:
     ports: ["${GRAFANA_PORT:-3001}:3000"]   # host 3001: port 3000 is commonly taken by other dev tools
     mem_limit: 256m
     depends_on: [prometheus, loki]
+
+  # ================= AI SRE: MCP TOOL SERVERS (read-only "eyes" of the agent) =================
+  # One image, 3 servers. They only ANSWER questions (from the agent); they watch nothing themselves.
+  metrics-mcp:
+    <<: *mcp-service
+    build: ./mcp-servers                # builds sre-mcp:local once; the other two reuse it
+    pull_policy: build
+    command: [sre-mcp-metrics]
+    ports: ["127.0.0.1:8101:8101"]      # 127.0.0.1: reachable from this laptop only, not the network
+    healthcheck:
+      <<: *mcp-healthcheck
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8101), 2)"]
+    depends_on: [prometheus]
+
+  logs-mcp:
+    <<: *mcp-service
+    command: [sre-mcp-logs]
+    ports: ["127.0.0.1:8102:8102"]
+    healthcheck:
+      <<: *mcp-healthcheck
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8102), 2)"]
+    depends_on: [loki, metrics-mcp]     # metrics-mcp builds the image first
+
+  platform-mcp:
+    <<: *mcp-service
+    command: [sre-mcp-platform]
+    environment:
+      <<: *mcp-env
+      DOCKER_HOST: tcp://docker-proxy:2375   # never the real Docker socket: only the read-only gatekeeper
+    ports: ["127.0.0.1:8103:8103"]
+    healthcheck:
+      <<: *mcp-healthcheck
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8103), 2)"]
+    depends_on: [postgres, docker-proxy, metrics-mcp]
+
+  # Gatekeeper in front of the Docker socket. Full socket access = control of every container
+  # (root on the host). This proxy lets through ONLY reading the container list/state:
+  # CONTAINERS=1 allows GET /containers/*, POST=0 blocks every change (start, stop, delete).
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.4.1
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 64m                      # no "ports": only reachable inside the compose network
 
 volumes:
   pgdata:

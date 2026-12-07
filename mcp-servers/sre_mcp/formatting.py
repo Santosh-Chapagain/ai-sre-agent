@@ -47,6 +47,12 @@ def per_second(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f} req/s"
 
 
+def ago(moment: datetime) -> str:
+    """Clock time plus how long ago: '16:39:09 UTC, 26m 3s ago'."""
+    elapsed = (datetime.now(UTC) - moment).total_seconds()
+    return f"{moment.astimezone(UTC):%H:%M:%S} UTC, {duration(elapsed)} ago"
+
+
 def since(moment: datetime) -> str:
     """How long ago, plus the clock time: '4m 10s (since 08:41:33 UTC)'."""
     elapsed = (datetime.now(UTC) - moment).total_seconds()

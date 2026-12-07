@@ -6,10 +6,15 @@ requires-python = ">=3.12"
 dependencies = [
     "mcp[cli]>=2.3,<3",   # official MCP Python SDK (server + client + Inspector launcher)
     "httpx>=0.28",        # HTTP calls to Prometheus, Alertmanager, Loki
+    "psycopg[binary]>=3.2",  # read the deploy history in Postgres (database "cicd")
+    "docker>=7.1",           # read container state (running? restarts? OOM-killed?)
 ]
 
 [project.scripts]
 sre-mcp-metrics = "sre_mcp.metrics_server:main"
+sre-mcp-logs = "sre_mcp.logs_server:main"
+sre-mcp-platform = "sre_mcp.platform_server:main"
+sre-ask = "sre_mcp.ask:run"          # play the agent: call any tool from the terminal
 
 [build-system]
 requires = ["hatchling"]
