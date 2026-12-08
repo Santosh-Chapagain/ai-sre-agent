@@ -1,0 +1,7 @@
+# The fixer is built from the project root. Send only what it needs to Docker.
+*
+!ops/pyproject.toml
+!ops/uv.lock
+!ops/cicd
+!fixer/fixer.py
+**/__pycache__

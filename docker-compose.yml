@@ -277,6 +277,54 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     mem_limit: 64m                      # no "ports": only reachable inside the compose network
 
+  # ================= AI SRE: the agent team (the doctors) =================
+  # Webhook for Alertmanager + approval page (http://localhost:8080). No Docker access at all:
+  # it reads through the MCP servers and asks the fixer for an approved fix.
+  sre-agent:
+    build: ./sre-agent
+    image: sre-agent:local
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      OLLAMA_BASE_URL: http://host.docker.internal:11434   # Ollama stays on Windows (it needs the GPU)
+      METRICS_MCP_URL: http://metrics-mcp:8101/mcp
+      LOGS_MCP_URL: http://logs-mcp:8102/mcp
+      PLATFORM_MCP_URL: http://platform-mcp:8103/mcp
+      FIXER_URL: http://fixer:8090
+    extra_hosts: ["host.docker.internal:host-gateway"]    # makes the name work on Linux too
+    ports: ["127.0.0.1:8080:8080"]      # the approval page, from this laptop only
+    healthcheck:
+      <<: *mcp-healthcheck
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8080), 2)"]
+    mem_limit: 512m
+    depends_on: [metrics-mcp, logs-mcp, platform-mcp, fixer]
+
+  # ================= AI SRE: the fixer (the pharmacist) =================
+  # The ONLY container with the real Docker socket (the master key), because a rollback must
+  # recreate a container. Its safety: 6 fixed actions, no shell, browsers refused (fixer/fixer.py).
+  # The AI itself (sre-agent) has no Docker access: it can only ask the fixer, after human approval.
+  fixer:
+    build:
+      context: .                        # needs ops/ (deployctl), so it builds from the project root
+      dockerfile: fixer/Dockerfile
+    image: sre-fixer:local
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      CICD_DB_HOST: postgres:5432       # deployctl writes the deploy history here
+      POSTGRES_USER: ${POSTGRES_USER:-shoplite}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shoplite}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/repo:ro                      # compose file, releases.yaml, deploy-defaults.env: read only
+      - ./runtime:/repo/runtime         # the one folder deployctl writes (what each service should run)
+    ports: ["127.0.0.1:8090:8090"]      # so the agent can also run on Windows for tests; browsers are refused
+    healthcheck:
+      <<: *mcp-healthcheck
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8090), 2)"]
+    mem_limit: 256m
+    depends_on: [postgres]
+
 volumes:
   pgdata:
   promdata:

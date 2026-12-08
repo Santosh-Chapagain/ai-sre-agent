@@ -35,7 +35,7 @@ class IncidentState(TypedDict, total=False):
     metrics_report: str     # metrics agent: who is sick, how, where it starts
     logs_report: str        # logs agent: the error messages and when they started
     changes_report: str     # changes agent: deploys/config changes, container state
-    diagnosis: str          # chief agent: root cause, victims, evidence, fix
+    diagnosis: str          # chief agent: incident report (what, why, impact, immediate + permanent fix)
     fix_action: str         # chief agent: "rollback <service>", "start <container>" or "none"
 
     # --- The fix and the check ---------------------------------------------------

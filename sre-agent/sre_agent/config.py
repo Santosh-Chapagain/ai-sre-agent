@@ -12,3 +12,10 @@ AGENT_MODEL = os.getenv("AGENT_MODEL", "qwen2.5:7b")
 METRICS_MCP_URL = os.getenv("METRICS_MCP_URL", "http://localhost:8101/mcp")
 LOGS_MCP_URL = os.getenv("LOGS_MCP_URL", "http://localhost:8102/mcp")
 PLATFORM_MCP_URL = os.getenv("PLATFORM_MCP_URL", "http://localhost:8103/mcp")
+
+# The fixer: the only container allowed to change things (6 fixed actions). In Docker: http://fixer:8090
+FIXER_URL = os.getenv("FIXER_URL", "http://localhost:8090")
+
+# The agent's own web server: Alertmanager calls it (webhook). In Docker: host 0.0.0.0
+SERVER_HOST = os.getenv("SERVER_HOST", "127.0.0.1")
+SERVER_PORT = int(os.getenv("SERVER_PORT", "8080"))

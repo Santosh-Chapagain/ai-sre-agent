@@ -11,6 +11,7 @@ route:
 receivers:
   - name: sre-agent
     webhook_configs:
-      # The AI SRE platform (built Day 3). Until then Alertmanager logs delivery failures; expected.
+      # The AI SRE agent (sre-agent/sre_agent/server.py), running as the sre-agent container.
+      # To run the agent on Windows instead (tests), use http://host.docker.internal:8080/webhooks/alertmanager
       - url: http://sre-agent:8080/webhooks/alertmanager
         send_resolved: true

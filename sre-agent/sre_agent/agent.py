@@ -9,19 +9,16 @@ ask_human PAUSES the graph (LangGraph "interrupt") and waits for a person to say
 Nothing in ShopLite changes without that yes.
 
 Each agent lives in its own file in agents/. The real commands live in actions.py.
-This file only connects them.
+Running the graph for one incident lives in cases.py. This file only connects the team.
 
-Run it:   uv run python -m sre_agent.agent "HighErrorRate is firing for service=gateway"
+Run it:   uv run python -m sre_agent.cases "HighErrorRate is firing for service=gateway"
 """
 
 import asyncio
-import sys
-import time
-import uuid
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command, interrupt
+from langgraph.types import interrupt
 
 from sre_agent.actions import run_action
 from sre_agent.agents.changes_agent import changes_agent
@@ -125,63 +122,3 @@ def build_graph():
 
     # checkpointer = the bookmark: saves the patient file at every step, so a paused graph can continue
     return graph.compile(checkpointer=InMemorySaver())
-
-
-# --- Run one incident and watch the team work -------------------------------------------
-
-LONG_FIELDS = ("triage_report", "metrics_report", "logs_report", "changes_report", "diagnosis", "action_result")
-
-
-async def investigate(alert: str) -> IncidentState:
-    """Start the graph with an alert. Prints each agent as it finishes, asks the human when the
-    graph pauses, and returns the patient file."""
-    graph = build_graph()
-    config = {"configurable": {"thread_id": f"incident-{uuid.uuid4().hex[:8]}"}}   # the case number
-    started = time.perf_counter()
-    final_state: IncidentState = {"alert": alert}
-
-    next_input = {"alert": alert}
-    while next_input is not None:
-        question = None
-        # stream_mode="updates": after each node finishes, we get what it wrote into the patient file
-        async for update in graph.astream(next_input, config, stream_mode="updates"):
-            for node, written in update.items():
-                seconds = time.perf_counter() - started
-                if node == "__interrupt__":          # the graph paused: ask_human has a question
-                    question = written[0].value
-                    continue
-                written = written or {}
-                final_state.update(written)
-                short_values = []
-                for key, value in written.items():
-                    if key in LONG_FIELDS:
-                        short_values.append(f"{key} ({len(str(value))} chars)")
-                    else:
-                        short_values.append(f"{key}={value}")
-                print(f"[{seconds:6.1f}s] {node:9} done: {', '.join(short_values)}")
-
-        if question is None:
-            next_input = None                    # the graph reached END
-        else:
-            print("\n================ DIAGNOSIS ================")
-            print(final_state.get("diagnosis", ""))
-            print("\n=========== HUMAN APPROVAL NEEDED ==========")
-            answer = await asyncio.to_thread(input, question + " ")
-            next_input = Command(resume=answer)  # continue the paused graph with the answer
-
-    print("\n================ RESULT ===================")
-    if not final_state.get("alert_active", True):
-        print("The alert was not active anymore: nothing to do.")
-    elif final_state.get("fix_action", "none") == "none":
-        print("The chief found no safe fix. A human must decide (see the diagnosis).")
-    elif not final_state.get("approved"):
-        print(f"Not approved: '{final_state['fix_action']}' was NOT run. Nothing was changed.")
-    else:
-        print(final_state.get("action_result", ""))
-        print(f"\nFixed: {final_state.get('fixed')} (after {final_state.get('round')} round(s))")
-    return final_state
-
-
-if __name__ == "__main__":
-    alert = sys.argv[1] if len(sys.argv) > 1 else "HighErrorRate is firing for service=gateway"
-    asyncio.run(investigate(alert))

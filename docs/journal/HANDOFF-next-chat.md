@@ -35,7 +35,9 @@ Hospital picture (the user likes this, keep using it):
 | Day 1: ShopLite + monitoring stack | done |
 | Day 2: deployctl, scenarios, 3 MCP servers in Docker, sre-ask CLI, manual investigation | done |
 | Day 3: LangGraph team + human approval + real rollback + verify | done (live incident fixed 2026-12-08) |
-| Next | Alertmanager webhook, sre-agent in Docker, then Day 4 RAG |
+| Day 3: Alertmanager webhook + approval web page | done (fully automatic incident, one click, 2026-12-08) |
+| Day 3: chief incident report + sre-agent and fixer in Docker | done (automatic incident in Docker, one click, deployment #76) |
+| Next | Day 4 RAG over runbooks and past incidents |
 | Day 5-8 | all 5 scenarios end to end, evals + model comparison + chaos tool (Day 6), dashboard/tracing (Day 7), CI/README/demo (Day 8) |
 
 Scenarios (ops/scenarios/): bad-deploy (orders 1.1.0, KeyError on quantity 3), bad-config
@@ -43,7 +45,8 @@ Scenarios (ops/scenarios/): bad-deploy (orders 1.1.0, KeyError on quantity 3), b
 redis-down (decoy deploy inventory 1.0.1, then `docker stop ai-sre-redis-1`). All fixes = rollback,
 except redis-down = start redis.
 
-Live state now: orders was rolled back by the agent to v1.0.1 (deployment #64, by sre-agent): healthy, no incident.
+Live state now: orders was rolled back by the agent (in Docker, via the fixer) to v1.0.1 (deployment #76, by sre-agent): healthy, no incident.
+Alertmanager re-sends the same alert only after 1 h (repeat_interval), so a new test needs the old alert resolved first.
 To test again: `cd ops; uv run deployctl deploy orders 1.1.0` (bad-deploy). Errors start within a minute.
 
 ## 4. MCP servers (mcp-servers/, MCP Python SDK v2.3.0)
@@ -65,8 +68,22 @@ should see subclass ToolError.
 
 ## 5. The agent (sre-agent/, LangGraph 1.x, langchain 1.x, langchain-mcp-adapters, langchain-ollama)
 
-Run: `cd sre-agent; uv run python -m sre_agent.agent "HighErrorRate is firing for service=gateway"`
-(it pauses and asks `Approve? (yes/no)`). Test one agent alone: `uv run python -m sre_agent.agents.<name>`.
+Runs in Docker: compose services `sre-agent` (127.0.0.1:8080, approval page http://localhost:8080, non-root, NO Docker
+access) and `fixer` (127.0.0.1:8090, root, holds /var/run/docker.sock, repo mounted at /repo:ro + ./runtime rw).
+Only Ollama runs on Windows (host.docker.internal:11434). Alertmanager calls http://sre-agent:8080/webhooks/alertmanager.
+Rebuild after code changes: `docker compose up -d --build sre-agent fixer`. Logs: `docker compose logs -f sre-agent`.
+Self-check: `docker compose exec sre-agent python -m sre_agent.selfcheck` (Ollama, 11 tools, fixer).
+Reload Alertmanager config: POST http://localhost:9093/-/reload.
+Run once in the terminal (Windows, uses fixer on localhost:8090): `cd sre-agent; uv run python -m sre_agent.cases "HighErrorRate is firing for service=gateway"`.
+Running the server on Windows instead: stop the container, set the Alertmanager URL to host.docker.internal:8080.
+Test one agent alone: `uv run python -m sre_agent.agents.<name>`.
+
+fixer/ (fixer.py, Dockerfile, Dockerfile.dockerignore; built from the project root because it needs ops/):
+POST /run {"action": ...} -> COMMANDS: rollback X = `deployctl rollback X --by sre-agent`; start redis/postgres =
+`docker compose -f /repo/docker-compose.yml --project-directory /repo start X`. Unknown = REFUSED; any Origin header = 403.
+ops/cicd/config.py: REPO_ROOT from env (fixer sets /repo). Known side effect: after a fixer rollback, Compose's config
+hash differs (/repo vs D:\...), so the next `docker compose up -d` from Windows recreates that service once (harmless).
+Page times are UTC (container has no TZ).
 
 ```
 START -> triage -(alert active?)-> [metrics, logs, changes] in parallel -> chief -> ask_human
@@ -83,9 +100,12 @@ ask_human -(yes)-> action -> verify -(fixed)-> END ; not fixed -> triage (max 2 
 | sre_agent/agents/metrics_agent.py | health, dependency, resources; window 5m; "A -> B means A calls B" |
 | sre_agent/agents/logs_agent.py | get_error_logs (15m), search_logs, trace_request |
 | sre_agent/agents/changes_agent.py | get_recent_changes (24h), get_container_status |
-| sre_agent/agents/chief_agent.py | no tools; ALLOWED_ACTIONS = rollback <4 app services>, start redis/postgres, none; _action_from() |
-| sre_agent/actions.py | COMMANDS table: rollback -> `uv run deployctl rollback X --by sre-agent` in ops/; start -> `docker compose start X`. No shell. Unknown = REFUSED |
-| sre_agent/agent.py | ONLY the graph: ask_human (interrupt), take_action, verify (polls alerts every 20 s, max 180 s), conditions is_alert_real / is_approved / is_fixed, InMemorySaver checkpointer, investigate() loop resumes with Command(resume=answer) |
+| sre_agent/agents/chief_agent.py | no tools; ALLOWED_ACTIONS = rollback <4 app services>, start redis/postgres, none. Writes an INCIDENT REPORT: What happened / Root cause / Why it happens / Impact / Victims / Evidence / Immediate fix (safe list) / Permanent fix (advice for engineers) / Prevention / Confidence. Honesty rules (only from evidence, "likely", "unknown"). _action_from() reads "Immediate fix:" |
+| sre_agent/actions.py | run_action(action): POST to the fixer (FIXER_URL, default localhost:8090; in Docker http://fixer:8090). No commands run here |
+| sre_agent/selfcheck.py | Checks Ollama + model, all MCP tools, fixer refuses a fake action. Changes nothing |
+| sre_agent/agent.py | ONLY the graph: ask_human (interrupt), take_action, verify (polls alerts every 20 s, max 180 s), conditions is_alert_real / is_approved / is_fixed, InMemorySaver checkpointer |
+| sre_agent/cases.py | Case manager: one GRAPH, CASES dict, Case dataclass (status investigating / waiting_for_approval / fixing / closing / done / failed). start(alert) = background task, ONE open case at a time (later alerts go to case.other_alerts). run_until_pause(), resume(case, answer) with Command(resume=...). investigate_in_terminal() for tests |
+| sre_agent/server.py | FastAPI on 127.0.0.1:8080 (SERVER_HOST/PORT in config.py): POST /webhooks/alertmanager (firing starts a case, resolved ignored, replies at once), GET / approval page (refresh 5 s, html.escape everything), POST /cases/{id}/approve and /reject (Origin check = 403 from other sites; 409 if not waiting; 404 unknown), GET /cases JSON |
 
 Each specialist = TOOLS list + INSTRUCTIONS + node using `langchain.agents.create_agent` (recursion_limit 15) + a test in `__main__`.
 (`create_react_agent` is deprecated in LangGraph v1.)
@@ -94,22 +114,25 @@ Results 2026-12-08 on bad-deploy: correct root cause (orders KeyError after depl
 rollback orders, confidence high. Specialists in parallel ~41 s vs ~115 s one by one. With "yes": rollback took
 ~14 s, verify saw alerts clear after ~47 s, total ~2 min, fixed=True.
 
+Webhook run 2026-12-08 (no typing): bad deploy -> alert call after ~90 s -> case started (gateway alert first,
+orders noted) -> triage focus orders -> chief rollback orders at +53 s -> user clicked Approve -> deployment #70
+-> verify fixed=True at +127 s. Weak spot: chief listed inventory and payments as victims too (only gateway is).
+
 Lessons: PowerShell pipe adds \ufeff before text ("yes" was read as "no"); ask_human strips it.
 Unclear human answer = no; unclear triage answer = investigate anyway.
+Cases live in memory (InMemorySaver): a server restart forgets paused cases. A lasting checkpointer (Postgres) is a later option.
 
 ## 6. Next steps, in order
 
-1. Alertmanager webhook: small HTTP server in sre-agent (POST /webhooks/alertmanager on 8080, already set in
-   infra/alertmanager/alertmanager.yml) that starts investigate() for a firing alert. Approval must then come
-   from somewhere other than the terminal (simple web page or CLI that resumes the thread_id; needs a lasting
-   checkpointer, e.g. Postgres saver). Explain the plan to the user first.
-2. sre-agent in Docker (reach Ollama at host.docker.internal:11434; MCP servers by compose name; deployctl needs docker access, so think about safety: the action runner is the only part that may change things).
-3. Day 4: RAG over runbooks and past incidents (pgvector).
-4. Optional ideas the user may want: confidence score, a "look again" loop, model comparison, automated tests.
+1. Day 4: RAG over runbooks and past incidents (pgvector). The chief's incident reports are the "past incidents".
+   Explain the plan and files to the user first.
+2. Day 6 (user's decision): evaluate first, then improve weak spots, e.g. the logs agent should pass the stack-trace
+   code line (`{1: 0, 2: 5}[quantity]`) so the chief can explain "why" deeper; chief sometimes names extra victims.
+3. Optional ideas the user may want: confidence score, a "look again" loop, model comparison, automated tests.
 
 ## 7. Word guide
 
-- Content lives in docs/guide/build-guide.js (docx npm library). Output: docs/guide/AI-SRE-Project-Guide.docx (19 pages).
+- Content lives in docs/guide/build-guide.js (docx npm library). Output: docs/guide/AI-SRE-Project-Guide.docx (22 pages).
 - Build: `$env:NODE_PATH="C:\Users\Acer\AppData\Local\Temp\claude\s\008204639217\scratchpad\node_modules"; node docs/guide/build-guide.js`.
   If that folder is gone, `npm install docx` in a scratch folder.
 - Check it: export to PDF with Word COM (DisplayAlerts = 0, in a Start-Job with a timeout; Word can hang), then
@@ -120,6 +143,8 @@ Unclear human answer = no; unclear triage answer = investigate anyway.
 
 ## 8. Uncommitted work right now
 
-Modified: mcp-servers/sre_mcp/logs_server.py, metrics_server.py, platform_server.py (empty service = all), docs/*.
-New: the whole sre-agent/ folder.
+Modified: mcp-servers/sre_mcp/logs_server.py, metrics_server.py, platform_server.py (empty service = all),
+infra/alertmanager/alertmanager.yml (webhook URL = sre-agent:8080), docker-compose.yml (sre-agent + fixer),
+ops/cicd/config.py (REPO_ROOT env), docs/*.
+New: the whole sre-agent/ folder (incl. server.py, cases.py, selfcheck.py, Dockerfile), fixer/ folder.
 The user will commit when ready.
