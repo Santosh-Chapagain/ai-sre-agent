@@ -5,7 +5,7 @@
     uv run sre-ask get_active_alerts                 call a tool
     uv run sre-ask get_service_health window=15m     call a tool with inputs (name=value)
 
-You don't need to know which server has the tool: sre-ask asks all 3 and picks the right one.
+You don't need to know which server has the tool: sre-ask asks all 4 and picks the right one.
 The servers must be running (docker compose up -d).
 """
 
@@ -15,12 +15,13 @@ import sys
 
 from mcp import Client
 
-from sre_mcp.config import LOGS_PORT, METRICS_PORT, PLATFORM_PORT
+from sre_mcp.config import KNOWLEDGE_PORT, LOGS_PORT, METRICS_PORT, PLATFORM_PORT
 
 SERVERS = {
     "metrics": f"http://127.0.0.1:{METRICS_PORT}/mcp",
     "logs": f"http://127.0.0.1:{LOGS_PORT}/mcp",
     "platform": f"http://127.0.0.1:{PLATFORM_PORT}/mcp",
+    "knowledge": f"http://127.0.0.1:{KNOWLEDGE_PORT}/mcp",
 }
 
 

@@ -17,6 +17,7 @@ dependencies = [
 sre-mcp-metrics = "sre_mcp.metrics_server:main"
 sre-mcp-logs = "sre_mcp.logs_server:main"
 sre-mcp-platform = "sre_mcp.platform_server:main"
+sre-mcp-knowledge = "sre_mcp.knowledge_server:main"   # RAG: search runbooks + past incidents
 sre-ask = "sre_mcp.ask:run"          # play the agent: call any tool from the terminal
 sre-knowledge-load = "sre_mcp.knowledge:load_command"       # RAG: chunk + embed + store the runbooks
 sre-knowledge-search = "sre_mcp.knowledge:search_command"   # RAG: search the runbooks

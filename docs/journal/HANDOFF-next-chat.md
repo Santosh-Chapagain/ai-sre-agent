@@ -52,8 +52,8 @@ To test again: `cd ops; uv run deployctl deploy orders 1.1.0` (bad-deploy). Erro
 
 ## 4. MCP servers (mcp-servers/, MCP Python SDK v2.3.0)
 
-Docker compose services metrics-mcp 8101, logs-mcp 8102, platform-mcp 8103 (path /mcp, 127.0.0.1 only).
-Rebuild after code changes: `docker compose up -d --build metrics-mcp logs-mcp platform-mcp`.
+Docker compose services metrics-mcp 8101, logs-mcp 8102, platform-mcp 8103, knowledge-mcp 8104 (path /mcp, 127.0.0.1 only).
+Rebuild after code changes: `docker compose up -d --build metrics-mcp` then `docker compose up -d logs-mcp platform-mcp knowledge-mcp`.
 Ask one tool by hand: `cd mcp-servers; uv run sre-ask` (list), `uv run sre-ask help <tool>`, `uv run sre-ask <tool> name=value`.
 
 | Server | Tools |
@@ -61,6 +61,7 @@ Ask one tool by hand: `cd mcp-servers; uv run sre-ask` (list), `uv run sre-ask h
 | metrics | get_active_alerts, get_service_health, get_dependency_health, get_resource_usage, query_promql |
 | logs | get_error_logs, search_logs, trace_request |
 | platform | get_recent_changes, get_container_status, get_service_map |
+| knowledge | search_runbooks, search_past_incidents (RAG, see 5b) |
 
 Facts: tools treat `service=""` as all services (small models send it). OOM detection uses Prometheus memory peak +
 restart, not Docker's OOMKilled flag. platform-mcp reaches Docker only through docker-proxy (read-only, POST=0).
@@ -143,6 +144,22 @@ Cases live in memory (InMemorySaver): a server restart forgets paused cases. A l
   similarity_search_with_relevance_scores (cosine, 1.0 = same meaning). No nomic search_query/search_document
   prefixes (add back only if evaluation shows a need). config.py: KNOWLEDGE_DB_URL (postgresql+psycopg://...).
   Commands (mcp-servers/): `uv run sre-knowledge-load` (56 chunks), `uv run sre-knowledge-search "question"`.
+  search_past_incidents(question, k=3): same search on collection "incidents" (written by sre-agent memory.py).
+  Test with 2 fake incidents (deleted after): right incident 0.77-0.78, wrong one 0.48-0.54 (close to 0.55!),
+  cake 0.30-0.34. Incidents may need their own threshold: decide with the retriever eval.
+- mcp-servers/sre_mcp/knowledge_server.py: 4th MCP server "shoplite-knowledge", port 8104, compose service
+  knowledge-mcp (same sre-mcp image; KNOWLEDGE_DB_URL postgres:5432, OLLAMA_URL host.docker.internal:11434,
+  ./knowledge mounted read-only at /knowledge, RUNBOOKS_DIR=/knowledge/runbooks; ~118 MB of 256 MB).
+  Tools search_runbooks(question), search_past_incidents(question): MIN_SCORE 0.55 filter IN THE TOOL, text out
+  ("[score 0.82] title / section" + chunk; "No runbook fits..." / "No similar past incident." when nothing passes).
+  sre-ask knows all 4 servers. Load runbooks in Docker: `docker compose exec knowledge-mcp sre-knowledge-load`.
+  Tested 2026-12-08: redis question -> 3 CacheErrors chunks 0.78-0.82; cake -> "No runbook fits"; empty memory ->
+  "No similar past incident". sre-agent does NOT use these tools yet (librarian is the next step).
+- Design decisions (user confirmed 2026-12-08): retrieved chunks go STRAIGHT into the chief's prompt (chief = the
+  generator, no summarizing LLM). Librarian = plain Python node (no LLM): builds query from alert + focus service +
+  findings, calls both search tools via knowledge-mcp, drops chunks below threshold, writes state["knowledge"].
+  Chief rule: evidence beats the library. RAG eval = retriever only (Hit@3, MRR, negative rejection, optional
+  DeepEval contextual metrics); faithfulness / correctness are measured on the chief's report in the agent eval (Day 6).
 - Test 2026-12-08: deploy errors -> HighErrorRate 0.70 (top 1); db pool -> DBPoolSaturated 0.80; redis down ->
   CacheErrors 0.82; restarting/OOM -> ServiceDown 0.78 + HighMemoryUsage 0.74; cake question -> 0.38 max.
   So a "nothing relevant" threshold around 0.55 looks right (confirm with the retrieval set).
@@ -151,8 +168,7 @@ Cases live in memory (InMemorySaver): a server restart forgets paused cases. A l
 
 ## 6. Next steps, in order
 
-1. Day 4 rest (explain each step first, wait for OK): knowledge-mcp server (port 8104, tools search_runbooks +
-   search_past_incidents (collection "incidents" is already embedded), in Docker, knowledge/ mounted), small labelled retrieval set
+1. Day 4 rest (explain each step first, wait for OK): small labelled retrieval set
    to pick the threshold, librarian agent (after the specialists, before the chief; state field knowledge_report),
    chief uses it, librarian saves DeepEval test cases. Test: a second incident finds the first.
 2. Day 6 (user's decision): evaluate first, then improve weak spots, e.g. the logs agent should pass the stack-trace

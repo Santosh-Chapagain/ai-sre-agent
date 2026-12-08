@@ -39,6 +39,12 @@ def search_runbooks(question, k=3):
     return store.similarity_search_with_relevance_scores(question, k=k)
 
 
+def search_past_incidents(question, k=3):
+    # Same search, other shelf: finished cases saved by sre-agent's memory.py (collection "incidents")
+    store = PGVector(embeddings, collection_name="incidents", connection=KNOWLEDGE_DB_URL)
+    return store.similarity_search_with_relevance_scores(question, k=k)
+
+
 def load_command():
     chunks = load_runbooks()
     print(f"Loaded {len(chunks)} chunks into pgvector")

@@ -47,6 +47,7 @@ ALLOWED_HOSTS = os.getenv("MCP_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
 METRICS_PORT = int(os.getenv("METRICS_MCP_PORT", "8101"))
 LOGS_PORT = int(os.getenv("LOGS_MCP_PORT", "8102"))
 PLATFORM_PORT = int(os.getenv("PLATFORM_MCP_PORT", "8103"))
+KNOWLEDGE_PORT = int(os.getenv("KNOWLEDGE_MCP_PORT", "8104"))
 
 # Every call to a data source gives up after this many seconds
 HTTP_TIMEOUT_S = 10.0

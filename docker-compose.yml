@@ -46,7 +46,7 @@ x-mcp-env: &mcp-env
   CICD_DSN: postgresql://${POSTGRES_USER:-shoplite}:${POSTGRES_PASSWORD:-shoplite}@postgres:5432/cicd
   APP_MEMORY_LIMIT_MB: 256              # = mem_limit of the ShopLite services above
   MCP_HOST: 0.0.0.0                     # listen on the container's network, not only inside it
-  MCP_ALLOWED_HOSTS: localhost,127.0.0.1,metrics-mcp,logs-mcp,platform-mcp
+  MCP_ALLOWED_HOSTS: localhost,127.0.0.1,metrics-mcp,logs-mcp,platform-mcp,knowledge-mcp
 
 x-mcp-service: &mcp-service
   image: sre-mcp:local
@@ -263,6 +263,25 @@ services:
       <<: *mcp-healthcheck
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8103), 2)"]
     depends_on: [postgres, docker-proxy, metrics-mcp]
+
+  # RAG: search the runbooks and past incidents (pgvector in database "knowledge").
+  # Embeddings come from Ollama on Windows (the GPU), like the agent's LLM.
+  knowledge-mcp:
+    <<: *mcp-service
+    command: [sre-mcp-knowledge]
+    environment:
+      <<: *mcp-env
+      KNOWLEDGE_DB_URL: postgresql+psycopg://${POSTGRES_USER:-shoplite}:${POSTGRES_PASSWORD:-shoplite}@postgres:5432/knowledge
+      OLLAMA_URL: http://host.docker.internal:11434
+      RUNBOOKS_DIR: /knowledge/runbooks   # for `docker compose exec knowledge-mcp sre-knowledge-load`
+    volumes:
+      - ./knowledge:/knowledge:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:8104:8104"]
+    healthcheck:
+      <<: *mcp-healthcheck
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8104), 2)"]
+    depends_on: [postgres, metrics-mcp]  # metrics-mcp builds the image first
 
   # Gatekeeper in front of the Docker socket. Full socket access = control of every container
   # (root on the host). This proxy lets through ONLY reading the container list/state:
