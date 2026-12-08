@@ -113,6 +113,7 @@ async def get_service_health(service: str | None = None, window: Window = "5m") 
         window: how much recent time to average over. "1m" reacts fastest to a new
             problem, "15m" or "1h" give steadier numbers.
     """
+    service = service or None  # an empty "" (small models send it) means "all services"
     now, before = await asyncio.gather(_red_numbers(window), _red_numbers(window, offset="1h"))
 
     known = sorted(now["rate"])
@@ -212,6 +213,7 @@ async def get_dependency_health(service: str | None = None, window: Window = "5m
         service: show only calls made by or to this service, e.g. "orders". Empty = all.
         window: how much recent time to average over ("1m" reacts fastest).
     """
+    service = service or None  # an empty "" (small models send it) means "all services"
     now, before = await asyncio.gather(_call_numbers(window), _call_numbers(window, offset="1h"))
 
     known = sorted({name for link in now for name in link})
@@ -327,6 +329,7 @@ async def get_resource_usage(service: str | None = None) -> str:
     Args:
         service: one service name, e.g. "inventory". Leave empty to see all services.
     """
+    service = service or None  # an empty "" (small models send it) means "all services"
     numbers = await _resource_numbers()
 
     known = sorted(numbers["memory"])

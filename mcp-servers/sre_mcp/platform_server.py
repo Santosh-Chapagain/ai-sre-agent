@@ -68,6 +68,7 @@ async def get_recent_changes(service: str | None = None, since: Since = "1h") ->
         service: only changes to this service, e.g. "orders". Leave empty for all services.
         since: how far back to look.
     """
+    service = service or None  # an empty "" (small models send it) means "all services"
     if service is not None:
         known = await deploys.services()
         if service not in known:
@@ -173,6 +174,7 @@ async def get_container_status(service: str | None = None) -> str:
     Args:
         service: one container's service name, e.g. "redis". Leave empty to see all.
     """
+    service = service or None  # an empty "" (small models send it) means "all services"
     found = await containers.list_containers()
     known = [c["service"] for c in found]
     peaks, restarts = await _memory_history()

@@ -79,6 +79,7 @@ async def get_error_logs(service: str | None = None, since: Since = "15m") -> st
         service: only logs from this service, e.g. "orders". Leave empty for all services.
         since: how far back to look.
     """
+    service = service or None  # an empty "" (small models send it) means "all services"
     problem = await _check_service(service)
     if problem:
         return problem
