@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from langgraph.types import Command
 
+from sre_agent import memory
 from sre_agent.agent import build_graph
 from sre_agent.state import IncidentState
 
@@ -83,6 +84,7 @@ async def run_until_pause(case: Case, graph_input) -> None:
     except Exception:
         case.status = "failed"
         print(f"[{case.id}] FAILED:\n{traceback.format_exc()}")
+        await remember(case, failed=True)
         return
 
     if case.question:
@@ -91,6 +93,18 @@ async def run_until_pause(case: Case, graph_input) -> None:
     else:
         case.status = "done"
         print(f"[{case.id}] DONE: {summary(case)}")
+        await remember(case)
+
+
+async def remember(case: Case, failed: bool = False) -> None:
+    """Write the finished case into the memory book (pgvector). A database problem must
+    never break the incident itself, so errors are only printed."""
+    try:
+        # Saving is synchronous, so run it in a thread: the server stays responsive
+        await asyncio.to_thread(memory.save_incident, case.id, case.alert, dict(case.state), failed)
+        print(f"[{case.id}] saved to memory")
+    except Exception as exc:
+        print(f"[{case.id}] could not save to memory: {exc!r}")
 
 
 def summary(case: Case) -> str:

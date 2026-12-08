@@ -48,3 +48,8 @@ FROM generate_series(1, 50) AS g;
 CREATE DATABASE sre;
 \connect sre
 CREATE EXTENSION IF NOT EXISTS vector;
+
+-- Knowledge base for RAG (runbooks + past incidents), filled by LangChain PGVector (Day 4)
+CREATE DATABASE knowledge;
+\connect knowledge
+CREATE EXTENSION IF NOT EXISTS vector;

@@ -291,13 +291,16 @@ services:
       LOGS_MCP_URL: http://logs-mcp:8102/mcp
       PLATFORM_MCP_URL: http://platform-mcp:8103/mcp
       FIXER_URL: http://fixer:8090
+      KNOWLEDGE_DB_HOST: postgres:5432    # the team's memory (database "knowledge")
+      POSTGRES_USER: ${POSTGRES_USER:-shoplite}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shoplite}
     extra_hosts: ["host.docker.internal:host-gateway"]    # makes the name work on Linux too
     ports: ["127.0.0.1:8080:8080"]      # the approval page, from this laptop only
     healthcheck:
       <<: *mcp-healthcheck
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8080), 2)"]
     mem_limit: 512m
-    depends_on: [metrics-mcp, logs-mcp, platform-mcp, fixer]
+    depends_on: [metrics-mcp, logs-mcp, platform-mcp, fixer, postgres]
 
   # ================= AI SRE: the fixer (the pharmacist) =================
   # The ONLY container with the real Docker socket (the master key), because a rollback must

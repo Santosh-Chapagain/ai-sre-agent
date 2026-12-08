@@ -16,6 +16,13 @@ PLATFORM_MCP_URL = os.getenv("PLATFORM_MCP_URL", "http://localhost:8103/mcp")
 # The fixer: the only container allowed to change things (6 fixed actions). In Docker: http://fixer:8090
 FIXER_URL = os.getenv("FIXER_URL", "http://localhost:8090")
 
+# The team's memory: database "knowledge" in our Postgres (pgvector: past incidents + runbooks).
+# On Windows Postgres is on port 5433; in Docker: postgres:5432. LangChain's PGVector wants "postgresql+psycopg://".
+_PG_USER = os.getenv("POSTGRES_USER", "shoplite")
+_PG_PASSWORD = os.getenv("POSTGRES_PASSWORD", "shoplite")
+_PG_HOST = os.getenv("KNOWLEDGE_DB_HOST", "localhost:5433")
+KNOWLEDGE_DB_URL = f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}@{_PG_HOST}/knowledge"
+
 # The agent's own web server: Alertmanager calls it (webhook). In Docker: host 0.0.0.0
 SERVER_HOST = os.getenv("SERVER_HOST", "127.0.0.1")
 SERVER_PORT = int(os.getenv("SERVER_PORT", "8080"))

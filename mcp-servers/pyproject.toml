@@ -4,10 +4,13 @@ version = "0.1.0"
 description = "MCP tool servers that give the AI SRE agent read-only access to metrics, logs and the platform"
 requires-python = ">=3.12"
 dependencies = [
-    "mcp[cli]>=2.3,<3",   # official MCP Python SDK (server + client + Inspector launcher)
-    "httpx>=0.28",        # HTTP calls to Prometheus, Alertmanager, Loki
-    "psycopg[binary]>=3.2",  # read the deploy history in Postgres (database "cicd")
-    "docker>=7.1",           # read container state (running? restarts? OOM-killed?)
+    "mcp[cli]>=2.3,<3", # official MCP Python SDK (server + client + Inspector launcher)
+    "httpx>=0.28", # HTTP calls to Prometheus, Alertmanager, Loki
+    "psycopg[binary]>=3.2", # read the deploy history in Postgres (database "cicd")
+    "docker>=7.1", # read container state (running? restarts? OOM-killed?)
+    "langchain-text-splitters>=0.3", # RAG: cut the runbooks into chunks
+    "langchain-ollama>=0.3", # RAG: embeddings from Ollama (nomic-embed-text)
+    "langchain-postgres>=0.0.15", # RAG: store + search the chunks in pgvector
 ]
 
 [project.scripts]
@@ -15,6 +18,8 @@ sre-mcp-metrics = "sre_mcp.metrics_server:main"
 sre-mcp-logs = "sre_mcp.logs_server:main"
 sre-mcp-platform = "sre_mcp.platform_server:main"
 sre-ask = "sre_mcp.ask:run"          # play the agent: call any tool from the terminal
+sre-knowledge-load = "sre_mcp.knowledge:load_command"       # RAG: chunk + embed + store the runbooks
+sre-knowledge-search = "sre_mcp.knowledge:search_command"   # RAG: search the runbooks
 
 [build-system]
 requires = ["hatchling"]

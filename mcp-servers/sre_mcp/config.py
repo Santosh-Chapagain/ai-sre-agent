@@ -15,6 +15,19 @@ CICD_DSN = os.getenv(
     f"postgresql://{os.getenv('POSTGRES_USER', 'shoplite')}:{os.getenv('POSTGRES_PASSWORD', 'shoplite')}"
     "@localhost:5433/cicd",
 )
+# RAG: the knowledge base (runbooks, past incidents) in Postgres database "knowledge" (pgvector).
+# LangChain's PGVector wants the "postgresql+psycopg://" form of the address.
+KNOWLEDGE_DB_URL = os.getenv(
+    "KNOWLEDGE_DB_URL",
+    f"postgresql+psycopg://{os.getenv('POSTGRES_USER', 'shoplite')}:{os.getenv('POSTGRES_PASSWORD', 'shoplite')}"
+    "@localhost:5433/knowledge",
+)
+# Runbook files (markdown). In Docker the knowledge/ folder is mounted here.
+RUNBOOKS_DIR = os.getenv("RUNBOOKS_DIR", os.path.join(os.path.dirname(__file__), "..", "..", "knowledge", "runbooks"))
+# Embeddings: Ollama's nomic-embed-text makes a 768-number "meaning fingerprint" of a text
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")
+
 # Docker Compose project whose containers the platform server may look at (docker-compose.yml: name)
 COMPOSE_PROJECT = os.getenv("COMPOSE_PROJECT", "ai-sre")
 # Containers that are part of our test lab, not of the "company": the agent never sees them

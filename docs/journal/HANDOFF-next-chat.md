@@ -1,4 +1,4 @@
-# Handoff for the next chat (updated 2026-12-08, Day 3 of 8)
+# Handoff for the next chat (updated 2026-12-08, Day 4 of 8)
 
 Read this first in a new chat. It says where the project stands, how we work, and what to do next.
 
@@ -37,7 +37,8 @@ Hospital picture (the user likes this, keep using it):
 | Day 3: LangGraph team + human approval + real rollback + verify | done (live incident fixed 2026-12-08) |
 | Day 3: Alertmanager webhook + approval web page | done (fully automatic incident, one click, 2026-12-08) |
 | Day 3: chief incident report + sre-agent and fixer in Docker | done (automatic incident in Docker, one click, deployment #76) |
-| Next | Day 4 RAG over runbooks and past incidents |
+| Day 4 (in progress) | runbooks written, incident memory table, basic RAG search works (see section 5b) |
+| Next | knowledge-mcp server, librarian agent, past-incident search |
 | Day 5-8 | all 5 scenarios end to end, evals + model comparison + chaos tool (Day 6), dashboard/tracing (Day 7), CI/README/demo (Day 8) |
 
 Scenarios (ops/scenarios/): bad-deploy (orders 1.1.0, KeyError on quantity 3), bad-config
@@ -122,10 +123,38 @@ Lessons: PowerShell pipe adds \ufeff before text ("yes" was read as "no"); ask_h
 Unclear human answer = no; unclear triage answer = investigate anyway.
 Cases live in memory (InMemorySaver): a server restart forgets paused cases. A lasting checkpointer (Postgres) is a later option.
 
+## 5b. Day 4 RAG (in progress)
+
+- knowledge/runbooks/: 8 markdown files, symptom-based (one per alert: high-error-rate, high-latency, service-down,
+  db-pool-saturated, high-memory, cache-errors) + generic-investigation.md + remediation-policy.md. Sections:
+  What it means / Possible causes / How to tell the causes apart / Safe first aid / Escalate / After. They contain
+  NO scenario answers (no versions, no KeyError...): the agent must still find the cause from evidence.
+- sre-agent/sre_agent/memory.py (~35 lines, simplified on the user's request, no SQL): every finished case is
+  one LangChain Document in PGVector, collection "incidents" (same database and tables as the runbooks).
+  Text (embedded) = "Alert: ..." + chief's report; metadata = case_id, focus_service, fix_action, outcome.
+  ids=[case_id] so saving the same case again updates it. cases.py remember() calls save_incident(case.id,
+  case.alert, state, failed) in a thread; errors only printed. Tested on Windows and inside the sre-agent
+  container (test rows deleted, so the memory is empty now). Database "knowledge" + vector extension are created by
+  infra/postgres/init/01-init.sql (only on a fresh volume; it already exists here).
+- mcp-servers/sre_mcp/knowledge.py: BASIC RAG, kept deliberately simple (~50 lines, the user rejected a 150-line
+  hand-made version). LangChain pieces only: MarkdownHeaderTextSplitter (# title, ## section) then
+  RecursiveCharacterTextSplitter(800, 100) -> OllamaEmbeddings(nomic-embed-text) -> PGVector (collection "runbooks",
+  pre_delete_collection=True; LangChain's own tables langchain_pg_collection / langchain_pg_embedding) ->
+  similarity_search_with_relevance_scores (cosine, 1.0 = same meaning). No nomic search_query/search_document
+  prefixes (add back only if evaluation shows a need). config.py: KNOWLEDGE_DB_URL (postgresql+psycopg://...).
+  Commands (mcp-servers/): `uv run sre-knowledge-load` (56 chunks), `uv run sre-knowledge-search "question"`.
+- Test 2026-12-08: deploy errors -> HighErrorRate 0.70 (top 1); db pool -> DBPoolSaturated 0.80; redis down ->
+  CacheErrors 0.82; restarting/OOM -> ServiceDown 0.78 + HighMemoryUsage 0.74; cake question -> 0.38 max.
+  So a "nothing relevant" threshold around 0.55 looks right (confirm with the retrieval set).
+- Evaluation decision (user): DeepEval, not RAGAS. Day 6: contextual relevancy/precision/recall, faithfulness,
+  answer relevancy, GEval for root cause + action correctness (judge gpt-4o-mini), plus Hit@k/MRR/negative check.
+
 ## 6. Next steps, in order
 
-1. Day 4: RAG over runbooks and past incidents (pgvector). The chief's incident reports are the "past incidents".
-   Explain the plan and files to the user first.
+1. Day 4 rest (explain each step first, wait for OK): knowledge-mcp server (port 8104, tools search_runbooks +
+   search_past_incidents (collection "incidents" is already embedded), in Docker, knowledge/ mounted), small labelled retrieval set
+   to pick the threshold, librarian agent (after the specialists, before the chief; state field knowledge_report),
+   chief uses it, librarian saves DeepEval test cases. Test: a second incident finds the first.
 2. Day 6 (user's decision): evaluate first, then improve weak spots, e.g. the logs agent should pass the stack-trace
    code line (`{1: 0, 2: 5}[quantity]`) so the chief can explain "why" deeper; chief sometimes names extra victims.
 3. Optional ideas the user may want: confidence score, a "look again" loop, model comparison, automated tests.
@@ -143,8 +172,6 @@ Cases live in memory (InMemorySaver): a server restart forgets paused cases. A l
 
 ## 8. Uncommitted work right now
 
-Modified: mcp-servers/sre_mcp/logs_server.py, metrics_server.py, platform_server.py (empty service = all),
-infra/alertmanager/alertmanager.yml (webhook URL = sre-agent:8080), docker-compose.yml (sre-agent + fixer),
-ops/cicd/config.py (REPO_ROOT env), docs/*.
-New: the whole sre-agent/ folder (incl. server.py, cases.py, selfcheck.py, Dockerfile), fixer/ folder.
-The user will commit when ready.
+Day 3 was committed by the user. Uncommitted Day 4 work: knowledge/ (runbooks), mcp-servers/sre_mcp/knowledge.py,
+mcp-servers config.py + pyproject.toml + uv.lock, sre-agent memory.py + cases.py (remember) + config.py +
+pyproject/uv.lock, infra/postgres/init/01-init.sql (knowledge database), docker-compose.yml, docs/*. The user will commit when ready.

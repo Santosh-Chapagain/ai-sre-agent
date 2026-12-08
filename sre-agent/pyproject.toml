@@ -11,6 +11,8 @@ dependencies = [
     "fastapi>=0.115", # the web server: receives alerts from Alertmanager (and later the approval page)
     "uvicorn>=0.32", # runs the FastAPI app
     "httpx>=0.27", # asks the fixer container to run an approved action
+    "psycopg[binary]>=3.2", # Postgres driver (used by langchain-postgres)
+    "langchain-postgres>=0.0.15", # the team's memory: past incidents stored + searched in pgvector
 ]
 
 [project.scripts]

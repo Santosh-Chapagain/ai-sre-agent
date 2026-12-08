@@ -93,8 +93,8 @@ const content = [
   new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 120 },
     children: [new TextRun({ text: "Project Guide: what every part does, why it exists, and how to explain it", size: 24, italics: true })] }),
   new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 1200 },
-    children: [new TextRun({ text: "Living document. Last updated: 8 December 2026 (Day 3: the AI team runs in Docker, wakes up on alerts, and fixes after one human click)", size: 20, color: "808080" })] }),
-  note("**How to use this guide.** Read Section 1 and Section 13 before any interview: they give you the story. Read the Part that matches a question when you need detail. Every Part follows the same pattern: **what it is, why it exists, the files, how it works, what to say about it.**"),
+    children: [new TextRun({ text: "Living document. Last updated: 8 December 2026 (Day 4: basic RAG over runbooks works; incident memory saved)", size: 20, color: "808080" })] }),
+  note("**How to use this guide.** Read Section 1 and Section 14 before any interview: they give you the story. Read the Part that matches a question when you need detail. Every Part follows the same pattern: **what it is, why it exists, the files, how it works, what to say about it.**"),
   h2("Contents"),
   ...bullets([
     "1. The project in 30 seconds",
@@ -107,11 +107,12 @@ const content = [
     "8. Part 4: Failure scenarios (making the patient sick on purpose)",
     "9. Part 5: MCP tool servers (the doctor's eyes)",
     "10. Part 6: The AI team, LangGraph agents (the doctors)",
-    "11. How to run everything",
-    "12. Glossary of key concepts",
-    "13. Explaining the project to a recruiter",
-    "14. Engineering problems solved along the way",
-    "15. Progress and roadmap",
+    "11. Part 7: Knowledge base, RAG (the hospital library)",
+    "12. How to run everything",
+    "13. Glossary of key concepts",
+    "14. Explaining the project to a recruiter",
+    "15. Engineering problems solved along the way",
+    "16. Progress and roadmap",
   ]),
   pageBreak(),
 
@@ -611,8 +612,53 @@ const content = [
   ], [4, 6]),
   note("**What to say:** \"I built a LangGraph multi-agent system: a triage agent, three specialists for metrics, logs and changes that run in parallel, and a chief that decides. Every agent has only the tools it needs. The graph pauses for human approval before any change, the fix comes from a fixed safe list, and a verify step checks the alerts actually cleared. On a live bad-deploy incident it found the root cause and fixed it in about two minutes on a local 7B model.\""),
 
-  // 11 Run
-  h1("11. How to run everything"),
+  // 11 RAG
+  h1("11. Part 7: Knowledge base (RAG): the hospital library"),
+  p("**What it is.** A library the AI team can search: runbooks (how to investigate each kind of alert) and the memory of past incidents. **Why.** A new doctor does better with the hospital's procedures and the files of earlier patients. The agents still find the cause from live evidence; the library only tells them where to look and what is safe."),
+  h3("The runbooks are general, not answers"),
+  p("One runbook per **symptom** (per alert), the way real SRE teams write them: what it means, possible causes, how to tell them apart, safe first aid, when to call a human. They never name a scenario's answer (no versions, no error messages), so the system is not \"scripted\": the runbook says \"check what changed recently\", the agent must still find which change."),
+  ...table(["File (knowledge/runbooks/)", "Used when"], [
+    ["`high-error-rate.md`, `high-latency.md`, `service-down.md`", "Users get errors, slow answers, or a service is gone"],
+    ["`db-pool-saturated.md`, `high-memory.md`, `cache-errors.md`", "Database connections, memory, redis"],
+    ["`generic-investigation.md`", "No runbook fits: a 7-step general method"],
+    ["`remediation-policy.md`", "What the AI may do and what only humans may do"],
+  ], [5, 5]),
+  h3("Basic RAG in 5 steps (mcp-servers/sre_mcp/knowledge.py)"),
+  p("Kept deliberately small (about 50 lines), using only standard LangChain pieces:"),
+  ...steps([
+    "**Load:** read the 8 markdown files.",
+    "**Split:** `MarkdownHeaderTextSplitter` cuts at the headings, so each chunk is one topic and keeps its title and section; `RecursiveCharacterTextSplitter` (800 characters, 100 overlap) cuts sections that are still too long. Result: 56 chunks.",
+    "**Embed:** `OllamaEmbeddings` with `nomic-embed-text` turns each chunk into 768 numbers, its \"meaning fingerprint\" (local and free).",
+    "**Store:** `PGVector` saves chunks and fingerprints in Postgres with the pgvector extension (database `knowledge`).",
+    "**Search:** the question gets a fingerprint too; pgvector returns the closest chunks with a score (1.0 = same meaning).",
+  ], "rag"),
+  ...code([
+    "uv run sre-knowledge-load                         # from mcp-servers/: 56 chunks",
+    "uv run sre-knowledge-search \"redis cache is down\"",
+  ]),
+  ...table(["Question", "Best chunk", "Score"], [
+    ["errors started right after a new version was deployed", "HighErrorRate / What it means", "0.70"],
+    ["database connection pool is full, requests waiting", "DBPoolSaturated / What it means", "0.80"],
+    ["redis cache is down", "CacheErrors / Possible causes", "0.82"],
+    ["container keeps restarting, out of memory", "ServiceDown, then HighMemoryUsage", "0.78"],
+    ["how do I bake a chocolate cake (nonsense test)", "nothing useful", "0.38"],
+  ], [5, 4, 1]),
+  p("Real questions score about 0.65 to 0.82, nonsense about 0.38. So a **threshold** (about 0.55) can say \"nothing relevant\" instead of feeding the AI random text. It will be confirmed with a small labelled question set."),
+  h3("Incident memory (sre-agent/sre_agent/memory.py)"),
+  p("Every finished case is saved in pgvector, in the same way as the runbooks (collection `incidents`). The **text** (alert + the chief's full report) gets a fingerprint, so a new incident can find similar past ones (\"last time this was a bad deploy of orders, rollback fixed it\"). The **metadata** keeps the facts: case id, focus service, fix, outcome (fixed / not fixed / not approved / no safe fix / alert gone / failed). It survives restarts. Plain Python saves it, not the AI, so nothing is skipped or invented."),
+  ...code([
+    "case ends -> cases.py remember() -> memory.save_incident() -> PGVector \"incidents\"",
+  ]),
+  h3("How it will be graded (Day 6, DeepEval)"),
+  ...bullets([
+    "**Retrieval:** contextual relevancy, precision and recall: did the search bring the right chunks, in the right order?",
+    "**Answer:** faithfulness (the report only says what the evidence and chunks support) and answer relevancy.",
+    "**End to end:** correct root cause and correct action (GEval with gpt-4o-mini as judge), with and without RAG.",
+  ]),
+  note("**What to say:** \"I added RAG over symptom-based runbooks and past incidents, stored in Postgres with pgvector and embedded locally with nomic-embed-text. The runbooks guide the investigation but never contain the answers, so the agent still reasons from live evidence. I measure retrieval and faithfulness with DeepEval and compare the agent with and without RAG.\""),
+
+  // 12 Run
+  h1("12. How to run everything"),
   ...code([
     "# start the whole stack (from the project folder)",
     "docker compose up -d --build",
@@ -654,7 +700,7 @@ const content = [
   ], [4, 5]),
 
   // 11 Glossary
-  h1("12. Glossary"),
+  h1("13. Glossary"),
   ...table(["Term", "Plain meaning"], [
     ["SRE", "Site Reliability Engineering: keeping software running reliably"],
     ["Incident / on-call", "Something broken in production / the engineer on duty who must fix it"],
@@ -684,10 +730,15 @@ const content = [
     ["Webhook", "A web address one program calls when something happens (Alertmanager calls the agent)"],
     ["host.docker.internal", "The name a container uses for the computer Docker runs on"],
     ["Background task", "Work that keeps running after the web request has already been answered"],
+    ["RAG", "Retrieval-Augmented Generation: search a library first, give the best pieces to the LLM with the question"],
+    ["Runbook", "A team's written procedure for one kind of alert: what it means, how to investigate, safe first aid"],
+    ["Chunk / overlap", "A small piece of a document / text repeated at the start of the next piece so no sentence is cut off"],
+    ["Embedding", "A list of numbers that captures a text's meaning; similar meanings give close numbers"],
+    ["pgvector / cosine score", "Postgres extension that stores embeddings and finds the closest ones / closeness from 0 to 1 (1 = same meaning)"],
   ], [3, 6]),
 
   // 12 Recruiter
-  h1("13. Explaining the project to a recruiter"),
+  h1("14. Explaining the project to a recruiter"),
   h3("30-second pitch"),
   note("\"I built an AI SRE: a multi-agent system that investigates production incidents. To test it properly, I built a realistic lab: an e-commerce microservice app, a full monitoring stack with Prometheus, Loki and Grafana, and a deploy simulator that records every release, because most outages come from changes. I created five realistic failure scenarios with hidden answer keys, exposed the telemetry to the agent through MCP tool servers, and I measure how accurately and cheaply the agent finds the root cause.\""),
   h3("2-minute walkthrough (follow the hospital picture)"),
@@ -716,7 +767,7 @@ const content = [
   ], [4, 6]),
 
   // 13 Problems
-  h1("14. Engineering problems solved along the way"),
+  h1("15. Engineering problems solved along the way"),
   p("Real problems make the best interview stories. For each: what happened, why, and the fix."),
   ...table(["Problem", "Cause", "Fix / lesson"], [
     ["Grafana would not start", "Port 3000 was already used by another app", "Made the port configurable (3001). Never stop someone else's service to free a port"],
@@ -739,11 +790,12 @@ const content = [
     ["Alertmanager could not reach the agent at localhost", "Inside a container, localhost is the container itself", "Use host.docker.internal while the agent runs on Windows"],
     ["A rollback needs the Docker master key", "The Docker socket has no partial permissions: it controls every container", "Give the key to a small fixer container with 6 fixed actions, never to the AI container (least privilege)"],
     ["Compose recreated orders once after a fixer rollback", "Compose's config hash includes the project path: /repo in the container, D:\\... on Windows", "Harmless (same version). Known trade-off of running Compose from two places"],
+    ["First RAG code was 150 lines and hard to follow", "Chunking, embedding and SQL were written by hand", "Rewrote it in about 50 lines with standard LangChain pieces (splitters, OllamaEmbeddings, PGVector). Same results, and the 5 RAG steps are visible at a glance. The incident memory got the same treatment: a 130-line SQL table became a 35-line PGVector save, and past incidents are now searchable for free"],
     ["Typing \"yes\" was read as \"no\"", "PowerShell's pipe adds an invisible mark (\\ufeff) before the text", "Strip the mark. The safe default held: an unclear answer counts as no, so nothing ran by accident"],
   ], [3, 3, 4]),
 
   // 14 Progress
-  h1("15. Progress and roadmap"),
+  h1("16. Progress and roadmap"),
   ...table(["Day", "Work", "Status"], [
     ["1", "ShopLite, observability stack, alert rules", "Done"],
     ["2", "deployctl; 5 failure scenarios; metrics (5 tools), logs (3 tools) and platform (3 tools) MCP servers, running in Docker behind a read-only gatekeeper", "Done"],
@@ -752,7 +804,8 @@ const content = [
     ["3", "Alertmanager webhook (the team wakes up by itself) and approval web page. Fixed a live incident with one click", "Done"],
     ["3", "Chief writes a full incident report (why, impact, immediate and permanent fix)", "Done"],
     ["3", "sre-agent and fixer in Docker: the whole system starts with one command", "Done"],
-    ["4", "RAG over runbooks and past incidents (pgvector)", "Next"],
+    ["4", "Symptom-based runbooks, incident memory table, basic RAG search (LangChain + pgvector + nomic-embed-text)", "Done"],
+    ["4", "Knowledge MCP server, librarian agent, search over past incidents", "Next"],
     ["5", "Run all 5 scenarios end to end; fix weak spots", "Planned"],
     ["6", "Evaluation harness: accuracy, cost, latency; chaos tool; then improve weak spots (e.g. deeper \"why\")", "Planned"],
     ["7", "Dashboard UI, agent tracing", "Planned"],
@@ -787,7 +840,7 @@ const doc = new Document({
     config: [
       { reference: "bullets", levels: [{ level: 0, format: LevelFormat.BULLET, text: "•", alignment: AlignmentType.LEFT,
         style: { paragraph: { indent: { left: 540, hanging: 360 } } } }] },
-      numbered("flow"), numbered("deploy"), numbered("pitch"), numbered("alert"), numbered("graph"),
+      numbered("flow"), numbered("deploy"), numbered("pitch"), numbered("alert"), numbered("graph"), numbered("rag"),
     ],
   },
   sections: [{
