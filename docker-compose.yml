@@ -309,6 +309,7 @@ services:
       METRICS_MCP_URL: http://metrics-mcp:8101/mcp
       LOGS_MCP_URL: http://logs-mcp:8102/mcp
       PLATFORM_MCP_URL: http://platform-mcp:8103/mcp
+      KNOWLEDGE_MCP_URL: http://knowledge-mcp:8104/mcp   # RAG: runbooks + past incidents (librarian)
       FIXER_URL: http://fixer:8090
       KNOWLEDGE_DB_HOST: postgres:5432    # the team's memory (database "knowledge")
       POSTGRES_USER: ${POSTGRES_USER:-shoplite}
@@ -319,7 +320,7 @@ services:
       <<: *mcp-healthcheck
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8080), 2)"]
     mem_limit: 512m
-    depends_on: [metrics-mcp, logs-mcp, platform-mcp, fixer, postgres]
+    depends_on: [metrics-mcp, logs-mcp, platform-mcp, knowledge-mcp, fixer, postgres]
 
   # ================= AI SRE: the fixer (the pharmacist) =================
   # The ONLY container with the real Docker socket (the master key), because a rollback must

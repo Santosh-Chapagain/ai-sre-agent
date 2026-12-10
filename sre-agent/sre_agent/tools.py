@@ -1,9 +1,9 @@
-"""The bridge between the AI and the 3 MCP tool servers.
+"""The bridge between the AI and the 4 MCP tool servers.
 
 The AI (Ollama) and the MCP servers don't know each other. This file is the MCP client in
 the middle: it fetches the tool menu from the servers and hands an agent the tools it may use.
 
-    load_tools()                          all 11 tools (for one agent that does everything)
+    load_tools()                          all 13 tools
     load_tools(["get_service_health"])    only the tools named (for a specialist agent)
 
 Try it:   uv run python -m sre_agent.tools
@@ -14,18 +14,19 @@ import asyncio
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
-from sre_agent.config import LOGS_MCP_URL, METRICS_MCP_URL, PLATFORM_MCP_URL
+from sre_agent.config import KNOWLEDGE_MCP_URL, LOGS_MCP_URL, METRICS_MCP_URL, PLATFORM_MCP_URL
 
 # Server name -> address. The names are only labels for us (and for the test printout).
 SERVERS = {
     "metrics": METRICS_MCP_URL,
     "logs": LOGS_MCP_URL,
     "platform": PLATFORM_MCP_URL,
+    "knowledge": KNOWLEDGE_MCP_URL,
 }
 
 
 def _client() -> MultiServerMCPClient:
-    """One MCP client that knows all 3 servers. "streamable_http" = MCP over HTTP at /mcp."""
+    """One MCP client that knows all 4 servers. "streamable_http" = MCP over HTTP at /mcp."""
     connections = {}
     for name, url in SERVERS.items():
         connections[name] = {"transport": "streamable_http", "url": url}
@@ -33,7 +34,7 @@ def _client() -> MultiServerMCPClient:
 
 
 async def load_tools(names: list[str] | None = None) -> list[BaseTool]:
-    """Fetch the tools from the 3 servers. With `names`, return only those tools, in that order.
+    """Fetch the tools from the 4 servers. With `names`, return only those tools, in that order.
 
     Each tool returned remembers which server it belongs to: calling it sends the request
     to the right server. The AI only ever sees the tool's name, description and inputs.

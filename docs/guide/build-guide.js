@@ -93,7 +93,7 @@ const content = [
   new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 120 },
     children: [new TextRun({ text: "Project Guide: what every part does, why it exists, and how to explain it", size: 24, italics: true })] }),
   new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 1200 },
-    children: [new TextRun({ text: "Living document. Last updated: 8 December 2026 (Day 4: basic RAG over runbooks works; incident memory saved)", size: 20, color: "808080" })] }),
+    children: [new TextRun({ text: "Living document. Last updated: 8 December 2026 (Day 4 done: RAG with incident memory, measured with DeepEval)", size: 20, color: "808080" })] }),
   note("**How to use this guide.** Read Section 1 and Section 14 before any interview: they give you the story. Read the Part that matches a question when you need detail. Every Part follows the same pattern: **what it is, why it exists, the files, how it works, what to say about it.**"),
   h2("Contents"),
   ...bullets([
@@ -467,8 +467,8 @@ const content = [
   h3("The graph"),
   ...code([
     "START -> triage --(alert active?)--+--> metrics --+",
-    "            ^         no: END      +--> logs    --+--> chief -> ask_human",
-    "            |                      +--> changes --+                |",
+    "            ^         no: END      +--> logs    --+--> librarian -> chief -> ask_human",
+    "            |                      +--> changes --+                             |",
     "            |                                          yes |       | no: END",
     "            |                                              v",
     "            |                                           action -> verify --(fixed)--> END",
@@ -477,7 +477,8 @@ const content = [
   ...steps([
     "**triage** checks if any alert still fires and picks the focus service. If nothing fires, the graph stops: nobody else wakes up.",
     "**Fan-out:** the condition returns a list `[\"metrics\", \"logs\", \"changes\"]`, so LangGraph starts all three at once.",
-    "**Fan-in:** `add_edge([metrics, logs, changes], \"chief\")` makes the chief **wait for all three reports**, then run once.",
+    "**Fan-in:** `add_edge([metrics, logs, changes], \"librarian\")` makes the librarian **wait for all three reports**, then run once.",
+    "**librarian** (no AI) looks up matching runbook sections and similar past incidents for the chief (Part 7, RAG).",
     "**chief** reads all reports and picks ONE fix from a safe list (e.g. `rollback orders`). Anything else becomes `none`.",
     "**ask_human** pauses the graph and asks a person: yes or no.",
     "**action** runs the fix; **verify** checks the alerts every 20 s for up to 3 minutes. Still firing? Back to triage, at most 2 rounds, then a human takes over.",
@@ -661,6 +662,48 @@ const content = [
   ...code([
     "case ends -> cases.py remember() -> memory.save_incident() -> PGVector \"incidents\"",
   ]),
+  h3("The librarian: bringing the library to the chief (agents/librarian_agent.py)"),
+  p("A new node between the 3 specialists and the chief. It is **plain Python, no AI**: it searches with the alert plus what the specialists found, calls the 2 knowledge tools, and puts the result in the patient file (`knowledge`). The retrieved text goes **straight into the chief's prompt**: the chief is the \"generation\" part of RAG, so no extra LLM summarizes (and possibly distorts) the chunks first."),
+  ...code([
+    "[metrics, logs, changes] -> librarian (search_runbooks + search_past_incidents) -> chief",
+  ]),
+  ...bullets([
+    "**Evidence beats the library:** a runbook says where to look and which first aid is safe; live reports decide.",
+    "**A past incident is a hint, not proof:** used only if the symptoms really match; a fix that did not work is not repeated.",
+    "New report line: `Similar past incident: <case, fix, outcome, does it match?>`.",
+  ]),
+  h3("Live test: the team remembers (10 December 2026)"),
+  ...table(["Run", "What happened"], [
+    ["1 (deploy #77, memory empty)", "Correct root cause (orders KeyError in order_total), only gateway as victim, \"Similar past incident: none\". Approved, rolled back, fixed. Saved to memory"],
+    ["2 (deploy #79, same bug)", "\"Similar past incident: case-5675d6: fix=rollback orders, outcome=fixed ... strong match (KeyError in order_total)\". Approved, fixed, saved"],
+  ], [3, 7]),
+  p("Seen for the evaluation: the runbook hits were the general \"What it means\" sections, not the more useful \"How to tell the causes apart\" or \"Safe first aid\". The retriever evaluation will test fixes (more chunks, a different search question)."),
+  h3("Retriever evaluation with DeepEval (evals/eval_retriever.py)"),
+  p("20 golden questions (`evals/goldens/retriever_goldens.json`), each with the right runbook and an **ideal answer** written from the runbook. Retrieval runs locally (Ollama + pgvector, exactly like the knowledge tool); **gpt-4o-mini only judges**. Two DeepEval metrics, pass mark 0.7:"),
+  ...bullets([
+    "**Contextual recall:** does the retrieved text contain everything the ideal answer needs? (did we miss something?)",
+    "**Contextual precision:** are the useful chunks ranked first? (did we rank well?)",
+  ]),
+  ...table(["Run", "Recall", "Precision", "Both pass", "Cost"], [
+    ["1: baseline (top 3, cutoff 0.55)", "0.886 (16/20)", "0.950 (18/20)", "15/20", "$0.013"],
+    ["2: + FlashRank reranker (10 candidates)", "0.847 (15/20)", "0.904 (18/20)", "14/20", "$0.013"],
+  ], [4, 2, 2, 2, 1]),
+  p("What failed: 4 questions missed one of three ideal points (recall 0.67), usually the \"Safe first aid\" part, e.g. \"a restart is not a fix\". 2 questions had a less useful chunk ranked first. The cause matches what the live run showed: the 3 slots go to the general \"intro\" and \"What it means\" chunks. Next: change one setting at a time (more chunks, merge the tiny intro chunk, nomic search prefixes) and re-run the same 20 questions."),
+  h3("Experiment: reranking (tried, measured, removed)"),
+  p("Vector search embeds the question and each chunk **separately** and compares the arrows. It finds chunks about the same **topic**, not the ones that best **answer** the question, which is why the general intro chunks won. A **reranker** (a cross-encoder) reads the question and a chunk **together** and scores how well the chunk answers it."),
+  ...code([
+    "question -> pgvector: 10 candidates (fast, rough), drop < 0.55",
+    "         -> FlashRank reranker reads question + chunk together (slow, precise)",
+    "         -> best 3 -> librarian -> chief",
+  ]),
+  ...bullets([
+    "Model: FlashRank `ms-marco-MiniLM-L-12-v2` (about 22 MB, ONNX, CPU, no PyTorch). Downloaded once when the Docker image is built.",
+    "Cost: about 2 seconds more per search on the CPU, and the container needed twice the memory.",
+    "First check: \"memory grows until the container is killed\" now gets HighMemoryUsage / Possible causes first (before: ServiceDown chunks). Nonsense still finds nothing.",
+    "Decision: run 1 (vector search only) stays. Its scores are good enough because the library is only a reference for the chief, who also has the live evidence; the agent as a whole is graded on Day 6. The reranker code was removed to keep the system simple.",
+  ]),
+  note("**Measured, not assumed:** run 2 with the reranker scored WORSE overall (recall 0.886 to 0.847, precision 0.950 to 0.904). It fixed 3 questions but broke 3 others; for \"orders threw exceptions after a new version was released\" it ranked \"HighMemoryUsage / After the incident\" first because that chunk shares the words release and deploy. The small reranker was trained on general web search and matches words more than SRE meaning. Good interview story: a popular technique was tested on our own data and the numbers decided."),
+  p("Picture: the librarian pulls 10 books by their titles (vector search); a senior librarian opens each one and keeps the 3 best pages (reranker)."),
   h3("How it will be graded (Day 6, DeepEval)"),
   ...bullets([
     "**Retrieval:** contextual relevancy, precision and recall: did the search bring the right chunks, in the right order?",
@@ -748,6 +791,7 @@ const content = [
     ["Runbook", "A team's written procedure for one kind of alert: what it means, how to investigate, safe first aid"],
     ["Chunk / overlap", "A small piece of a document / text repeated at the start of the next piece so no sentence is cut off"],
     ["Embedding", "A list of numbers that captures a text's meaning; similar meanings give close numbers"],
+    ["Reranker / cross-encoder", "A small model that reads the question and a chunk together and scores how well the chunk answers it; used to re-order search results"],
     ["pgvector / cosine score", "Postgres extension that stores embeddings and finds the closest ones / closeness from 0 to 1 (1 = same meaning)"],
   ], [3, 6]),
 
@@ -767,6 +811,7 @@ const content = [
   ], "pitch"),
   h3("Likely questions and good answers"),
   ...table(["Question", "Answer"], [
+    ["Why not a real CI/CD instead of deployctl?", "deployctl is the CD step: it really deploys and rolls back on Docker and keeps an audit trail, like Argo CD or GitHub Deployments. The agent only reads that history through the get_recent_changes tool, so a real CD system means changing one tool, not the agent. Local deploys keep the failure scenarios repeatable for evaluation."],
     ["Why build a fake app instead of using a real one?", "I needed failures with a known root cause to measure the agent. Real systems don't come with answer keys."],
     ["Why MCP instead of plain function calls?", "It is the standard plug: the same tools work with my agent, Claude Desktop or Cursor, and the tool servers run separately with their own permissions."],
     ["How do you stop the agent from cheating?", "It sees only telemetry and deploy history, like a real on-call engineer. Fault switches are hidden from metrics and logs, and the answer keys are never exposed."],
@@ -820,11 +865,12 @@ const content = [
     ["3", "sre-agent and fixer in Docker: the whole system starts with one command", "Done"],
     ["4", "Symptom-based runbooks, incident memory table, basic RAG search (LangChain + pgvector + nomic-embed-text)", "Done"],
     ["4", "Knowledge MCP server (search_runbooks, search_past_incidents) in Docker", "Done"],
-    ["4", "Librarian node + chief uses the knowledge; retriever evaluation sets the cutoff", "Next"],
-    ["5", "Run all 5 scenarios end to end; fix weak spots", "Planned"],
+    ["4", "Librarian node + chief uses the knowledge. Live test: the 2nd incident found the 1st one in memory", "Done"],
+    ["4", "Retriever evaluation with DeepEval (recall 0.886, precision 0.950); reranker tested and rejected by the numbers", "Done"],
+    ["5", "Run all 5 scenarios end to end with the librarian; fix weak spots", "Next"],
     ["6", "Evaluation harness: accuracy, cost, latency; chaos tool; then improve weak spots (e.g. deeper \"why\")", "Planned"],
     ["7", "Dashboard UI, agent tracing", "Planned"],
-    ["8", "CI (GitHub Actions), docs, demo video", "Planned"],
+    ["8", "GitHub Actions CI (tests, build) and a CD workflow on a self-hosted runner that calls deployctl; docs; demo video", "Planned"],
   ], [1, 7, 2]),
 ];
 

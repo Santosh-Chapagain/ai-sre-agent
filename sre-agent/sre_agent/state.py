@@ -11,6 +11,7 @@ Agents never talk to each other directly: they talk through this file.
       metrics_report   metrics agent
       logs_report      logs agent
       changes_report   changes agent
+      knowledge        librarian (runbook sections + similar past incidents, no AI)
       diagnosis        chief agent
       fix_action       chief agent (one action from a safe list, e.g. "rollback orders")
       approved         the HUMAN (ask_human node): yes/no before any real change
@@ -35,6 +36,7 @@ class IncidentState(TypedDict, total=False):
     metrics_report: str     # metrics agent: who is sick, how, where it starts
     logs_report: str        # logs agent: the error messages and when they started
     changes_report: str     # changes agent: deploys/config changes, container state
+    knowledge: str          # librarian: matching runbook sections + similar past incidents (RAG)
     diagnosis: str          # chief agent: incident report (what, why, impact, immediate + permanent fix)
     fix_action: str         # chief agent: "rollback <service>", "start <container>" or "none"
 

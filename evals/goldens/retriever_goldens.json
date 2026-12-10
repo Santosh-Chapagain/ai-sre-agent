@@ -1,0 +1,166 @@
+[
+  {
+    "id": "err-1",
+    "query": "gateway returns many HTTP 500 errors, around 10% of requests fail",
+    "ideal_answer": "Errors are a symptom: the service in the alert may only be a victim of a failing dependency. Find the deepest failing service with the dependency health and service map, check recent deploys or config changes of that service, and read its error logs. If a recent change matches the timing, roll back that service.",
+    "expected_runbooks": [
+      "Runbook: HighErrorRate"
+    ]
+  },
+  {
+    "id": "err-2",
+    "query": "orders started throwing exceptions right after a new version was released",
+    "ideal_answer": "A recent deploy that introduced a bug is a likely cause. An exception with a stack trace points to the service's own code. Compare the deploy time with when the errors started; if they match, roll back that service, then engineers fix the bug and add a test.",
+    "expected_runbooks": [
+      "Runbook: HighErrorRate"
+    ]
+  },
+  {
+    "id": "err-3",
+    "query": "users get errors at checkout, the payments service answers with 5xx",
+    "ideal_answer": "5xx errors can come from a bug in a new version, a config change, a failing dependency (another service, postgres or redis) or exhausted resources. Check dependencies, recent changes, error logs and container status before choosing a fix.",
+    "expected_runbooks": [
+      "Runbook: HighErrorRate"
+    ]
+  },
+  {
+    "id": "lat-1",
+    "query": "checkout became very slow, p95 response time is over 2 seconds",
+    "ideal_answer": "The service answers but slowly; slowness travels up the call chain. Possible causes: a slow dependency, the cache being down, a nearly full database pool, a slower deploy or config change, more traffic. Check dependency health, resource usage, request rate and recent changes.",
+    "expected_runbooks": [
+      "Runbook: HighLatencyP95"
+    ]
+  },
+  {
+    "id": "lat-2",
+    "query": "requests to inventory take several seconds but still succeed",
+    "ideal_answer": "High latency without errors: look for the slowest call deep in the chain, a full database pool, failing cache lookups, high memory or more traffic. Roll back only if a recent change of the slow service matches the timing; otherwise hand over to a human.",
+    "expected_runbooks": [
+      "Runbook: HighLatencyP95"
+    ]
+  },
+  {
+    "id": "down-1",
+    "query": "Prometheus cannot scrape payments, the service does not answer at all",
+    "ideal_answer": "The service does not answer at all: the container stopped, crashed, is restarting in a loop, or the process hangs. Check container status and restarts, recent deploys and the last error log lines. Its callers will show errors too.",
+    "expected_runbooks": [
+      "Runbook: ServiceDown"
+    ]
+  },
+  {
+    "id": "down-2",
+    "query": "orders container keeps crashing and restarting in a loop after the deploy",
+    "ideal_answer": "A crash loop after a deploy points to the new version: roll back that service. Restarting a crashing service without knowing why only hides the problem. Escalate if it keeps crashing after the rollback.",
+    "expected_runbooks": [
+      "Runbook: ServiceDown"
+    ]
+  },
+  {
+    "id": "pool-1",
+    "query": "orders uses 95% of its database connections and requests wait for a free connection",
+    "ideal_answer": "The database connection pool is almost full, so new requests wait and then time out. Causes: a connection leak, a pool that is too small, slow queries, a slow database or more traffic. Look at the pool trend and recent changes of this service.",
+    "expected_runbooks": [
+      "Runbook: DBPoolSaturated"
+    ]
+  },
+  {
+    "id": "pool-2",
+    "query": "database pool usage climbs step by step and never goes down, even when traffic is low",
+    "ideal_answer": "A pool that climbs like stairs and never drops is a connection leak, often after a deploy; a pool that follows traffic is a capacity problem. If the climb started after a deploy or config change of this service, roll it back; a restart is not a fix.",
+    "expected_runbooks": [
+      "Runbook: DBPoolSaturated"
+    ]
+  },
+  {
+    "id": "pool-3",
+    "query": "logs show timeouts while waiting for a database connection",
+    "ideal_answer": "Timeouts waiting for a connection point to a saturated database pool: check the pool usage trend, recent deploys or pool-size changes, and search the logs for pool or timeout messages.",
+    "expected_runbooks": [
+      "Runbook: DBPoolSaturated",
+      "Runbook: HighLatencyP95"
+    ]
+  },
+  {
+    "id": "mem-1",
+    "query": "inventory memory grows steadily until the container is killed, then it starts again",
+    "ideal_answer": "Memory that climbs, gets the process killed, restarts and climbs again (a sawtooth) is a memory leak, often after a deploy. Check the memory trend, uptime, restarts and recent changes; roll back the service if a deploy started it. Restarts are not a fix.",
+    "expected_runbooks": [
+      "Runbook: HighMemoryUsage"
+    ]
+  },
+  {
+    "id": "mem-2",
+    "query": "a container was OOM killed after its memory reached the 256 MiB limit",
+    "ideal_answer": "Docker kills a container that reaches its memory limit and it restarts, which hides the problem. Check memory trend, restarts and recent deploys: a leak after a deploy means rollback; memory that follows traffic is a capacity problem for a human.",
+    "expected_runbooks": [
+      "Runbook: HighMemoryUsage",
+      "Runbook: ServiceDown"
+    ]
+  },
+  {
+    "id": "cache-1",
+    "query": "redis is not running and cache lookups fail",
+    "ideal_answer": "If the redis container is stopped, start redis. Do not roll back an application service for a cache outage. If redis runs but lookups still fail, take no action and hand over to a human.",
+    "expected_runbooks": [
+      "Runbook: CacheErrors"
+    ]
+  },
+  {
+    "id": "cache-2",
+    "query": "cache hit rate dropped to zero and the database gets much more load",
+    "ideal_answer": "When cache lookups fail the services fall back to the database: requests still work but are slower and the database load rises. Check whether redis is running and healthy, the cache error and hit rates, and which services use the cache.",
+    "expected_runbooks": [
+      "Runbook: CacheErrors"
+    ]
+  },
+  {
+    "id": "gen-1",
+    "query": "several different alerts fire at the same time and none of the runbooks seems to fit",
+    "ideal_answer": "Use the general method: check the problem is still happening, find where it starts in the call chain, check what changed, check the infrastructure, read the errors, then decide. Propose a fix only when the evidence points to one source.",
+    "expected_runbooks": [
+      "Runbook: Investigating any problem (no specific runbook fits)"
+    ]
+  },
+  {
+    "id": "gen-2",
+    "query": "an unknown alert I have never seen before, where should I start the investigation?",
+    "ideal_answer": "Start by checking the active alerts, then find the deepest failing service, look at recent changes, container health and error logs. If the evidence is weak, propose no action and hand over to a human.",
+    "expected_runbooks": [
+      "Runbook: Investigating any problem (no specific runbook fits)"
+    ]
+  },
+  {
+    "id": "pol-1",
+    "query": "is the AI allowed to delete or scale a container on its own?",
+    "ideal_answer": "No. Stopping, deleting or scaling containers, changing code, settings or the database, and deploying are for humans only. The AI may only propose rollback of a service, start redis or postgres, or none, and every action needs a human yes.",
+    "expected_runbooks": [
+      "Policy: What the AI SRE may do, and what only humans may do"
+    ]
+  },
+  {
+    "id": "pol-2",
+    "query": "which fixes may the agent run, and do they need human approval?",
+    "ideal_answer": "The agent may propose rollback of one ShopLite service, start redis, start postgres, or none. Every action needs a human approval; the agent never runs anything on its own. Prefer the smallest action and choose none when unsure.",
+    "expected_runbooks": [
+      "Policy: What the AI SRE may do, and what only humans may do"
+    ]
+  },
+  {
+    "id": "mix-1",
+    "query": "errors started, an unrelated service was deployed at the same time, and redis is stopped",
+    "ideal_answer": "A deploy around the same time is not automatically the cause: if redis itself is down, the application deploy is probably innocent. Start redis instead of rolling back an application service.",
+    "expected_runbooks": [
+      "Runbook: CacheErrors",
+      "Runbook: HighErrorRate"
+    ]
+  },
+  {
+    "id": "mix-2",
+    "query": "the service was unreachable for a few seconds during a deploy and then recovered by itself",
+    "ideal_answer": "A short gap of a few seconds during a deploy is normal and not an incident. If the problem recovered by itself and no alert fires any more, take no action and record what happened.",
+    "expected_runbooks": [
+      "Runbook: ServiceDown",
+      "Runbook: Investigating any problem (no specific runbook fits)"
+    ]
+  }
+]

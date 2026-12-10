@@ -4,6 +4,7 @@ It has NO tools: it does not look at the system itself. It only reasons over the
 the triage nurse and the 3 specialists wrote into the patient file.
 
 Reads from the patient file:  alert, triage_report, metrics_report, logs_report, changes_report,
+                              knowledge (from the librarian: runbooks + similar past incidents),
                               action_result and round (when a fix was already tried)
 Writes to the patient file:   diagnosis (the incident report for engineers: what, why, impact,
                               immediate fix, permanent fix, prevention), fix_action
@@ -48,6 +49,12 @@ Two kinds of fix:
 - PERMANENT FIX (the cure): advice for the engineers, e.g. which code or setting to change and
   which test to add. It is NOT limited to the list. Base it on the evidence.
 
+The LIBRARY (runbook sections and similar past incidents, found by the librarian):
+- Evidence beats the library. A runbook says where to look and which first aid is safe; if the
+  reports show something different, follow the reports.
+- A past incident is a hint, not proof. Use it only if its symptoms really match this incident.
+  If its fix did not work ("not fixed"), do not repeat that fix.
+
 Honesty rules:
 - Explain WHY only from what the reports show (error messages, stack traces, release notes, settings).
 - If you infer something, say "likely" and give the reason. If the reports do not show why, write "unknown".
@@ -63,6 +70,7 @@ Evidence: <3 to 5 short points, each from a report, with numbers, versions or ti
 Immediate fix: <one action from the list above>
 Permanent fix: <what the engineers should change, and a test that would catch it>
 Prevention: <one or two ways to catch this earlier next time>
+Similar past incident: <case id, its fix and outcome, and whether it really matches; or "none">
 Confidence: <high, medium or low> - <why>
 """
 
@@ -97,6 +105,9 @@ LOGS REPORT:
 
 CHANGES REPORT:
 {state.get('changes_report', 'missing')}
+
+LIBRARY (guidance, not evidence):
+{state.get('knowledge', 'none')}
 """
     if state.get("action_result"):
         reports += f"""

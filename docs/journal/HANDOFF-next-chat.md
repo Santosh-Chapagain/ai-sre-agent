@@ -37,8 +37,8 @@ Hospital picture (the user likes this, keep using it):
 | Day 3: LangGraph team + human approval + real rollback + verify | done (live incident fixed 2026-12-08) |
 | Day 3: Alertmanager webhook + approval web page | done (fully automatic incident, one click, 2026-12-08) |
 | Day 3: chief incident report + sre-agent and fixer in Docker | done (automatic incident in Docker, one click, deployment #76) |
-| Day 4 (in progress) | runbooks written, incident memory table, basic RAG search works (see section 5b) |
-| Next | knowledge-mcp server, librarian agent, past-incident search |
+| Day 4 | done: runbooks, memory, RAG, knowledge-mcp, librarian + chief; live: run 2 found run 1; retriever eval recall 0.886 / precision 0.950 (see 5b) |
+| Next | Day 5: all 5 scenarios end to end |
 | Day 5-8 | all 5 scenarios end to end, evals + model comparison + chaos tool (Day 6), dashboard/tracing (Day 7), CI/README/demo (Day 8) |
 
 Scenarios (ops/scenarios/): bad-deploy (orders 1.1.0, KeyError on quantity 3), bad-config
@@ -46,7 +46,9 @@ Scenarios (ops/scenarios/): bad-deploy (orders 1.1.0, KeyError on quantity 3), b
 redis-down (decoy deploy inventory 1.0.1, then `docker stop ai-sre-redis-1`). All fixes = rollback,
 except redis-down = start redis.
 
-Live state now: orders was rolled back by the agent (in Docker, via the fixer) to v1.0.1 (deployment #76, by sre-agent): healthy, no incident.
+Live state now: orders was rolled back by the agent (in Docker, via the fixer) to v1.0.1 after test deploy #79: healthy, no incident.
+Memory (pgvector collection "incidents") holds the 2 real test cases case-5675d6 and case-c2106a.
+If Docker Desktop is not running (after a reboot), start it first: everything else starts with it.
 Alertmanager re-sends the same alert only after 1 h (repeat_interval), so a new test needs the old alert resolved first.
 To test again: `cd ops; uv run deployctl deploy orders 1.1.0` (bad-deploy). Errors start within a minute.
 
@@ -154,7 +156,55 @@ Cases live in memory (InMemorySaver): a server restart forgets paused cases. A l
   ("[score 0.82] title / section" + chunk; "No runbook fits..." / "No similar past incident." when nothing passes).
   sre-ask knows all 4 servers. Load runbooks in Docker: `docker compose exec knowledge-mcp sre-knowledge-load`.
   Tested 2026-12-08: redis question -> 3 CacheErrors chunks 0.78-0.82; cake -> "No runbook fits"; empty memory ->
-  "No similar past incident". sre-agent does NOT use these tools yet (librarian is the next step).
+  "No similar past incident".
+- sre-agent/sre_agent/agents/librarian_agent.py (no LLM, ~30 lines): node between the 3 specialists and the chief.
+  Query = alert + focus_service + metrics/logs/changes reports; calls search_runbooks + search_past_incidents via
+  knowledge-mcp; writes state["knowledge"] = "RUNBOOK GUIDANCE: ... SIMILAR PAST INCIDENTS: ...". tools.py knows
+  4 servers (13 tools; KNOWLEDGE_MCP_URL, Docker http://knowledge-mcp:8104/mcp). chief_agent.py: LIBRARY block in
+  the prompt ("guidance, not evidence"), rules "evidence beats the library" / "past incident = hint, not proof,
+  don't repeat a fix that did not work", new report line "Similar past incident: ...".
+- LIVE TEST 2026-12-10 (Docker, webhook, user clicked Approve both times):
+  run 1 case-5675d6 (deploy #77): chief at 334 s, correct root cause (orders KeyError in order_total), victims only
+  gateway (better than before), "Similar past incident: none", rollback, fixed=True, saved to memory.
+  run 2 case-c2106a (deploy #79): chief at 125 s, "Similar past incident: case-5675d6: fix=rollback orders,
+  outcome=fixed ... strong match (KeyError in order_total)". Memory loop proven.
+- Weak spot seen: librarian's runbook hits were "intro" / "What it means" sections, not "How to tell the causes
+  apart" / "Safe first aid". Check in the retriever eval (k=5? query alert-only vs alert+findings?).
+- The /cases JSON does not show state["knowledge"] (only diagnosis). Fine for now.
+- Retriever eval (written 2026-12-10 in the style of the user's own DeepEval snippet, NOT run yet):
+  evals/eval_retriever.py (run(retriever) with an injected LangChain retriever = PGVector.as_retriever(
+  similarity_score_threshold, k=3, 0.55); ContextualRecall + ContextualPrecision, threshold 0.7, judge gpt-4o-mini;
+  hyperparameters tag the run), evals/harness.py (load_goldens, summarize_by_metric, print_summary),
+  evals/goldens/retriever_goldens.json (20 goldens: id, query, ideal_answer, expected_runbooks; the 4 nonsense
+  questions were dropped because the snippet style has no negative check). Retrieval = Ollama, judging = OpenAI.
+  Run: `uv run --project mcp-servers --with deepeval --with python-dotenv python -m evals.eval_retriever`.
+  Free smoke test: retriever works, cake -> []; hits are mostly "intro" / "What it means" sections (weak spot).
+  RUN 1 (2026-12-10, baseline, cost $0.013, 37 s): Contextual Recall avg 0.886 (16/20 pass), Contextual Precision
+  avg 0.950 (18/20 pass); 15/20 cases pass both. Failures: recall 0.67 on down-1, pool-2, mem-1, gen-2 (1 of 3
+  ideal statements missing, usually the "Safe first aid" part, e.g. "a restart is not a fix"); precision 0.58 on
+  lat-1, mem-1 (a less useful chunk ranked first). Confirms the weak spot: top-3 slots taken by intro / "What it
+  means" chunks. Candidate fixes to test one at a time (user to choose): k=5, merge the tiny intro chunk into
+  "What it means", nomic search_query/search_document prefixes. OPENAI_API_KEY is now in .env (user added it).
+- RERANKING added 2026-12-10 (user chose it; eval run 2 NOT run yet, user will say when):
+  knowledge.py search_runbooks(question, k=3, rerank=True): stage 1 pgvector top CANDIDATES=10, drop < MIN_SCORE
+  0.55 (cutoff now lives in knowledge.py for both searches; knowledge_server.py only formats), stage 2 FlashRank
+  cross-encoder ms-marco-MiniLM-L-12-v2 (ONNX, CPU, ~22 MB; flashrank package, no PyTorch) re-orders, keep top 3.
+  Chunk text given to the reranker = "title / section\n content". The tool's printed [score] is still the cosine
+  score, so the order is the reranker's and scores are not sorted. Model baked into the sre-mcp image at build
+  (RERANK_CACHE=/opt/flashrank); knowledge-mcp mem_limit 512m (uses ~222 MB). ~2 s extra per search on CPU.
+  Free check: memory question now HighMemoryUsage/Possible causes first (was ServiceDown), pool question gets
+  "How to tell the causes apart", cake still nothing. Eval: `... python -m evals.eval_retriever` (rerank) or
+  `... --no-rerank` (baseline); RunbookRetriever wraps knowledge.search_runbooks; hyperparameters record it.
+  RUN 2 (reranked, $0.013): WORSE. Recall 0.847 (15/20, was 0.886), Precision 0.904 (18/20, was 0.950), both-pass
+  14/20 (was 15/20). Fixed: down-1, gen-2, mem-1 precision 0.58 -> 0.83. Broke: err-2 (recall 0.40, precision 0.33:
+  reranker put "HighMemoryUsage / After the incident" first, it matches the words "release"/"deploy"), err-3
+  (HighLatencyP95 chunk pulled in), gen-1 (recall 0.38). Why: ms-marco-MiniLM is a small general web-search
+  model, it matches words more than SRE meaning. Lesson for interviews: measured, not assumed.
+  USER DECISION 2026-12-10: REVERTED to the run 1 setup and removed the reranker completely (flashrank package,
+  config, Dockerfile bake, 512m limit, eval switch). Reason (user): run 1 scores are good enough, the library is
+  only a reference for the chief, who also has the live evidence; the agent itself is evaluated on Day 6.
+  Current retriever = run 1: vector search top 3, cutoff 0.55 in knowledge_server.py. knowledge-mcp back to
+  ~117 MB / 256 MB. Retriever eval = DONE for Day 4. Day 4 RAG complete.
 - Design decisions (user confirmed 2026-12-08): retrieved chunks go STRAIGHT into the chief's prompt (chief = the
   generator, no summarizing LLM). Librarian = plain Python node (no LLM): builds query from alert + focus service +
   findings, calls both search tools via knowledge-mcp, drops chunks below threshold, writes state["knowledge"].
@@ -168,9 +218,14 @@ Cases live in memory (InMemorySaver): a server restart forgets paused cases. A l
 
 ## 6. Next steps, in order
 
-1. Day 4 rest (explain each step first, wait for OK): small labelled retrieval set
-   to pick the threshold, librarian agent (after the specialists, before the chief; state field knowledge_report),
-   chief uses it, librarian saves DeepEval test cases. Test: a second incident finds the first.
+1. Day 4 RAG is complete (2026-12-10). Next: Day 5 = run all 5 scenarios end to end (bad-deploy, bad-config,
+   db-connection-leak, memory-leak, redis-down) through the full system with the librarian; note weak spots.
+   Explain the plan first, wait for OK. Later ideas (only if Day 6 shows a need): merge intro chunks, nomic
+   prefixes, separate cutoff for incidents, alert-only query.
+1b. Day 8 idea the user liked (2026-12-10): real GitHub Actions CI (tests, lint, build images) + CD via
+   workflow_dispatch on a self-hosted runner that calls deployctl (private repo only: a self-hosted runner on a
+   public repo lets fork PRs run code on the laptop). Interview line: deployctl = the CD step with an audit trail;
+   the agent depends on get_recent_changes, not on deployctl.
 2. Day 6 (user's decision): evaluate first, then improve weak spots, e.g. the logs agent should pass the stack-trace
    code line (`{1: 0, 2: 5}[quantity]`) so the chief can explain "why" deeper; chief sometimes names extra victims.
 3. Optional ideas the user may want: confidence score, a "look again" loop, model comparison, automated tests.

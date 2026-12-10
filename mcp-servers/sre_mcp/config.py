@@ -27,7 +27,6 @@ RUNBOOKS_DIR = os.getenv("RUNBOOKS_DIR", os.path.join(os.path.dirname(__file__),
 # Embeddings: Ollama's nomic-embed-text makes a 768-number "meaning fingerprint" of a text
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")
-
 # Docker Compose project whose containers the platform server may look at (docker-compose.yml: name)
 COMPOSE_PROJECT = os.getenv("COMPOSE_PROJECT", "ai-sre")
 # Containers that are part of our test lab, not of the "company": the agent never sees them

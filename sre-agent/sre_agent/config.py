@@ -12,6 +12,7 @@ AGENT_MODEL = os.getenv("AGENT_MODEL", "qwen2.5:7b")
 METRICS_MCP_URL = os.getenv("METRICS_MCP_URL", "http://localhost:8101/mcp")
 LOGS_MCP_URL = os.getenv("LOGS_MCP_URL", "http://localhost:8102/mcp")
 PLATFORM_MCP_URL = os.getenv("PLATFORM_MCP_URL", "http://localhost:8103/mcp")
+KNOWLEDGE_MCP_URL = os.getenv("KNOWLEDGE_MCP_URL", "http://localhost:8104/mcp")   # RAG: runbooks + past incidents
 
 # The fixer: the only container allowed to change things (6 fixed actions). In Docker: http://fixer:8090
 FIXER_URL = os.getenv("FIXER_URL", "http://localhost:8090")

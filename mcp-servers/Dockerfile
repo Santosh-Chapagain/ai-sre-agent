@@ -1,5 +1,5 @@
-# One image for all 3 MCP tool servers; docker-compose picks the server via the start command
-# (sre-mcp-metrics, sre-mcp-logs or sre-mcp-platform). Same recipe as target-app/Dockerfile.
+# One image for all 4 MCP tool servers; docker-compose picks the server via the start command
+# (sre-mcp-metrics, sre-mcp-logs, sre-mcp-platform or sre-mcp-knowledge). Same recipe as target-app/Dockerfile.
 FROM python:3.12-slim
 
 # uv: fast Python package manager. Copying the binary avoids installing it with pip.
@@ -25,5 +25,5 @@ ENV PATH="/app/.venv/bin:$PATH" \
 RUN useradd --create-home --uid 1000 mcpuser
 USER mcpuser
 
-EXPOSE 8101 8102 8103
+EXPOSE 8101 8102 8103 8104
 CMD ["sre-mcp-metrics"]

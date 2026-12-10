@@ -22,7 +22,7 @@ async def main() -> None:
     except Exception as exc:
         print(f"Ollama  {OLLAMA_BASE_URL}: FAILED ({exc!r})")
 
-    # 2. The eyes: all tools from the 3 MCP servers
+    # 2. The eyes and the library: all tools from the 4 MCP servers (13 tools)
     try:
         tools = await load_tools()
         print(f"MCP tools: OK, {len(tools)} tools")

@@ -1,9 +1,11 @@
 """The SRE team as one LangGraph graph: who works when, and who waits for whom.
 
     START --> triage --(alert active?)--+--> metrics --+
-                 ^          no: END     +--> logs    --+--> chief --> ask_human --(yes)--> action --> verify --+--> END (fixed)
-                 |                      +--> changes --+                 |no: END                              |
-                 +--------------------------- not fixed (max 2 rounds) ----------------------------------------+
+                 ^          no: END     +--> logs    --+--> librarian --> chief --> ask_human --(yes)--> action --> verify --+--> END (fixed)
+                 |                      +--> changes --+                                |no: END                             |
+                 +------------------------------------ not fixed (max 2 rounds) ---------------------------------------------+
+
+The librarian (no AI) looks up matching runbook sections and similar past incidents (RAG) for the chief.
 
 ask_human PAUSES the graph (LangGraph "interrupt") and waits for a person to say yes or no.
 Nothing in ShopLite changes without that yes.
@@ -23,6 +25,7 @@ from langgraph.types import interrupt
 from sre_agent.actions import run_action
 from sre_agent.agents.changes_agent import changes_agent
 from sre_agent.agents.chief_agent import chief_agent
+from sre_agent.agents.librarian_agent import librarian_agent
 from sre_agent.agents.logs_agent import logs_agent
 from sre_agent.agents.metrics_agent import metrics_agent
 from sre_agent.agents.triage_agent import triage_agent
@@ -106,6 +109,7 @@ def build_graph():
     graph.add_node("metrics", metrics_agent)
     graph.add_node("logs", logs_agent)
     graph.add_node("changes", changes_agent)
+    graph.add_node("librarian", librarian_agent)
     graph.add_node("chief", chief_agent)
     graph.add_node("ask_human", ask_human)
     graph.add_node("action", take_action)
@@ -114,7 +118,8 @@ def build_graph():
     # connections
     graph.add_edge(START, "triage")
     graph.add_conditional_edges("triage", is_alert_real, ["metrics", "logs", "changes", END])
-    graph.add_edge(["metrics", "logs", "changes"], "chief")   # chief WAITS for all three reports
+    graph.add_edge(["metrics", "logs", "changes"], "librarian")   # librarian WAITS for all three reports
+    graph.add_edge("librarian", "chief")
     graph.add_edge("chief", "ask_human")
     graph.add_conditional_edges("ask_human", is_approved, ["action", END])
     graph.add_edge("action", "verify")
